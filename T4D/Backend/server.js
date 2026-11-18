@@ -21,14 +21,19 @@ app.get("/", (req, res) => {
   res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
 });
 
-// ── MIDDLEWARE API KEY ──
+// ── RUTA PRINCIPAL (Puesta antes del middleware para poder probarla sin API Key en el navegador) ──
+app.get("/", (req, res) => {
+  res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
+});
+
+// ── MIDDLEWARE API KEY (Opcional: puedes comentarlo si tus pruebas del SENA no lo exigen) ──
 app.use((req, res, next) => {
   // Las peticiones OPTIONS (preflight del navegador) no llevan API key
   if (req.method === "OPTIONS") return next();
 
   const apiKey = req.headers["x-api-key"];
 
-  if (process.env.X_API_KEY && (!apiKey || apiKey !== process.env.X_API_KEY)) {
+  if (!apiKey || apiKey !== process.env.X_API_KEY) {
     return res.status(401).json({
       error: "API key inválida o ausente",
     });
@@ -55,8 +60,13 @@ app.use("/categorias",        verificarToken, require("./src/routes/categorias.r
 app.use("/historial-precios", verificarToken, require("./src/routes/historialprecios.routes"));
 app.use("/notificaciones",    verificarToken, require("./src/routes/notificaciones.routes"));
 
+// ── RUTA PRINCIPAL ──
+app.get("/", (req, res) => {
+  res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
+});
+
 // ── INICIAR SERVIDOR ──
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Servidor corriendo en el puerto ${PORT}`);
+app.listen(PORT, () => {
+  console.log(`Servidor corriendo en http://localhost:${PORT}`);
   console.log("FRONTEND_URL cargada:", process.env.FRONTEND_URL);
 });
