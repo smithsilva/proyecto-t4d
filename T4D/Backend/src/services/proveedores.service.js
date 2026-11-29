@@ -1,25 +1,20 @@
-const pool = require("../config/db");
-const { insertar, actualizar } = require("../utils/sql");
+const supabase = require("../config/supabase");
+const { resolver } = require("../utils/db");
 
-const obtenerProveedores = async () => {
-  const { rows } = await pool.query("SELECT * FROM proveedores ORDER BY id_proveedor ASC");
-  return rows;
-};
+const obtenerProveedores = async () =>
+  resolver(await supabase.from("proveedores").select("*").order("id_proveedor", { ascending: true }));
 
-const agregarProveedor = async (proveedor) => {
-  return insertar("proveedores", proveedor);
-};
+const agregarProveedor = async (proveedor) =>
+  resolver(await supabase.from("proveedores").insert([proveedor]).select());
 
-const actualizarProveedor = async (id, proveedor) => {
-  return actualizar("proveedores", "id_proveedor", id, proveedor);
-};
+const actualizarProveedor = async (id, proveedor) =>
+  resolver(await supabase.from("proveedores").update(proveedor).eq("id_proveedor", id).select());
 
-const actualizarParcialProveedor = async (id, datos) => {
-  return actualizar("proveedores", "id_proveedor", id, datos);
-};
+const actualizarParcialProveedor = async (id, datos) =>
+  resolver(await supabase.from("proveedores").update(datos).eq("id_proveedor", id).select());
 
 const eliminarProveedor = async (id) => {
-  await pool.query("DELETE FROM proveedores WHERE id_proveedor = $1", [id]);
+  resolver(await supabase.from("proveedores").delete().eq("id_proveedor", id));
 };
 
 module.exports = {

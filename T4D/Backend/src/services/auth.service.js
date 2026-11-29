@@ -1,7 +1,6 @@
 const jwt = require("jsonwebtoken");
-const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
-const pool = require("../config/db");
+const supabase = require("../config/supabase");
 const transporter = require("../config/nodemailer");
 
 const quitarSensibles = (usuario) => {
@@ -13,20 +12,23 @@ const login = async (email, password, codigo) => {
   console.log("========== LOGIN ==========");
   console.log("Email:", email);
 
-  const { rows } = await pool.query(
-    "SELECT * FROM usuarios WHERE LOWER(email) = LOWER($1) LIMIT 1",
-    [email]
-  );
-  const usuarioBD = rows[0];
+  // 1. Supabase Auth valida el correo y la contraseña
+  const { error: errorAuth } = await supabase.auth.signInWithPassword({ email, password });
 
   // Mismo mensaje para "no existe" y "clave incorrecta"
-  if (!usuarioBD || !usuarioBD.password_hash) {
+  if (errorAuth) {
     throw new Error("Correo o contraseña incorrectos");
   }
 
-  const claveOk = await bcrypt.compare(password, usuarioBD.password_hash);
-  if (!claveOk) {
-    throw new Error("Correo o contraseña incorrectos");
+  // 2. Datos del usuario en la tabla usuarios
+  const { data: usuarioBD, error: errorUsuario } = await supabase
+    .from("usuarios")
+    .select("*")
+    .eq("email", email)
+    .single();
+
+  if (errorUsuario || !usuarioBD) {
+    throw new Error("Usuario no encontrado en el sistema");
   }
 
   if (!usuarioBD.activo) {
@@ -58,11 +60,11 @@ const forgotPassword = async (email) => {
     mensaje: "Si el correo existe, se ha enviado un enlace de recuperación",
   };
 
-  const { rows } = await pool.query(
-    "SELECT id_usuario, email, username FROM usuarios WHERE LOWER(email) = LOWER($1) LIMIT 1",
-    [email]
-  );
-  const usuarioBD = rows[0];
+  const { data: usuarioBD } = await supabase
+    .from("usuarios")
+    .select("id_usuario, email, username")
+    .eq("email", email)
+    .single();
 
   if (!usuarioBD) {
     console.log("No se encontró el usuario, no se envía correo");
@@ -72,13 +74,13 @@ const forgotPassword = async (email) => {
   const token = generarToken();
   const expira = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-  try {
-    await pool.query(
-      "UPDATE usuarios SET reset_code = $1, reset_code_expires = $2 WHERE id_usuario = $3",
-      [token, expira, usuarioBD.id_usuario]
-    );
-  } catch (err) {
-    console.error("Error al actualizar reset_code:", err.message);
+  const { error: errorToken } = await supabase
+    .from("usuarios")
+    .update({ reset_code: token, reset_code_expires: expira })
+    .eq("id_usuario", usuarioBD.id_usuario);
+
+  if (errorToken) {
+    console.error("Error al actualizar reset_code:", errorToken.message);
     throw new Error("No se pudo generar el enlace");
   }
 
@@ -111,13 +113,13 @@ const forgotPassword = async (email) => {
 
 // ── RESTABLECER CONTRASEÑA (con token) ──
 const resetPassword = async (token, nuevaPassword) => {
-  const { rows } = await pool.query(
-    "SELECT id_usuario, reset_code_expires FROM usuarios WHERE reset_code = $1 LIMIT 1",
-    [token]
-  );
-  const usuarioBD = rows[0];
+  const { data: usuarioBD, error } = await supabase
+    .from("usuarios")
+    .select("id_usuario, email, reset_code_expires")
+    .eq("reset_code", token)
+    .single();
 
-  if (!usuarioBD) {
+  if (error || !usuarioBD) {
     throw new Error("Enlace inválido o expirado");
   }
 
@@ -125,12 +127,28 @@ const resetPassword = async (token, nuevaPassword) => {
     throw new Error("Enlace inválido o expirado");
   }
 
-  const hash = await bcrypt.hash(nuevaPassword, 10);
+  // Buscar el usuario en Supabase Auth por correo
+  const { data: lista, error: errorLista } = await supabase.auth.admin.listUsers({
+    page: 1,
+    perPage: 1000,
+  });
+  if (errorLista) throw new Error("No se pudo actualizar la contraseña");
 
-  await pool.query(
-    "UPDATE usuarios SET password_hash = $1, reset_code = NULL, reset_code_expires = NULL WHERE id_usuario = $2",
-    [hash, usuarioBD.id_usuario]
+  const authUser = lista.users.find(
+    (u) => u.email && u.email.toLowerCase() === usuarioBD.email.toLowerCase()
   );
+  if (!authUser) throw new Error("No se pudo actualizar la contraseña");
+
+  const { error: errorUpdate } = await supabase.auth.admin.updateUserById(authUser.id, {
+    password: nuevaPassword,
+  });
+  if (errorUpdate) throw new Error("No se pudo actualizar la contraseña");
+
+  // Invalida el enlace para que no se pueda reutilizar
+  await supabase
+    .from("usuarios")
+    .update({ reset_code: null, reset_code_expires: null })
+    .eq("id_usuario", usuarioBD.id_usuario);
 
   return { mensaje: "Contraseña actualizada correctamente" };
 };

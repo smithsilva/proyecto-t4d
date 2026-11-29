@@ -1,12 +1,11 @@
-const pool = require("../config/db");
+const { obtenerRoles: listarRoles } = require("../services/roles.service");
 
 // ======================================
 // OBTENER ROLES
 // ======================================
 const obtenerRoles = async (req, res) => {
   try {
-    const { rows } = await pool.query("SELECT * FROM roles ORDER BY id_rol ASC");
-    res.json(rows);
+    res.json(await listarRoles());
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

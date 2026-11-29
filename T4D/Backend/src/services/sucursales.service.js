@@ -1,33 +1,30 @@
-const pool = require("../config/db");
-const { insertar, actualizar } = require("../utils/sql");
+const supabase = require("../config/supabase");
+const { resolver } = require("../utils/db");
 
-const obtenerSucursalesService = async () => {
-  const { rows } = await pool.query("SELECT * FROM sucursales ORDER BY id_sucursal ASC");
-  return rows;
-};
+const obtenerSucursalesService = async () =>
+  resolver(await supabase.from("sucursales").select("*").order("id_sucursal", { ascending: true }));
 
 const obtenerSucursalPorIdService = async (id) => {
-  const { rows } = await pool.query("SELECT * FROM sucursales WHERE id_sucursal = $1", [id]);
-  if (rows.length === 0) {
-    throw new Error("Sucursal no encontrada");
-  }
-  return rows[0];
+  const { data, error } = await supabase
+    .from("sucursales")
+    .select("*")
+    .eq("id_sucursal", id)
+    .single();
+  if (error || !data) throw new Error("Sucursal no encontrada");
+  return data;
 };
 
-const crearSucursalService = async (sucursal) => {
-  return insertar("sucursales", sucursal);
-};
+const crearSucursalService = async (sucursal) =>
+  resolver(await supabase.from("sucursales").insert([sucursal]).select());
 
-const actualizarSucursalService = async (id, sucursal) => {
-  return actualizar("sucursales", "id_sucursal", id, sucursal);
-};
+const actualizarSucursalService = async (id, sucursal) =>
+  resolver(await supabase.from("sucursales").update(sucursal).eq("id_sucursal", id).select());
 
-const actualizarParcialSucursalService = async (id, datos) => {
-  return actualizar("sucursales", "id_sucursal", id, datos);
-};
+const actualizarParcialSucursalService = async (id, datos) =>
+  resolver(await supabase.from("sucursales").update(datos).eq("id_sucursal", id).select());
 
 const eliminarSucursalService = async (id) => {
-  await pool.query("DELETE FROM sucursales WHERE id_sucursal = $1", [id]);
+  resolver(await supabase.from("sucursales").delete().eq("id_sucursal", id));
   return true;
 };
 

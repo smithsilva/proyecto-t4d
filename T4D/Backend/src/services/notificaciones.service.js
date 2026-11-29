@@ -1,9 +1,8 @@
-const pool = require("../config/db");
-const { insertar, actualizar } = require("../utils/sql");
+const supabase = require("../config/supabase");
+const { resolver } = require("../utils/db");
 
 // Mapeo id_rol (numérico, viene del token JWT) -> nombre de rol tal como se
-// guarda en la columna rol_destino de la tabla notificaciones. Debe
-// coincidir EXACTAMENTE con los valores usados en login_screen.dart:
+// guarda en la columna rol_destino de la tabla notificaciones.
 // 1 = Admin, 2 = Contadora, 3 = Gerente, 4 = Mecanico
 const ROLES_POR_ID = {
   1: "Admin",
@@ -25,11 +24,13 @@ const obtenerNotificacionesPorRol = async (idRol) => {
     throw err;
   }
 
-  const { rows } = await pool.query(
-    "SELECT * FROM notificaciones WHERE rol_destino = $1 ORDER BY fecha DESC",
-    [rolNombre]
+  return resolver(
+    await supabase
+      .from("notificaciones")
+      .select("*")
+      .eq("rol_destino", rolNombre)
+      .order("fecha", { ascending: false })
   );
-  return rows;
 };
 
 // =====================================
@@ -37,15 +38,18 @@ const obtenerNotificacionesPorRol = async (idRol) => {
 // =====================================
 
 const marcarNotificacionLeida = async (id) => {
-  const [notificacion] = await actualizar("notificaciones", "id_notificacion", id, {
-    leido: true,
-  });
+  const { data, error } = await supabase
+    .from("notificaciones")
+    .update({ leido: true })
+    .eq("id_notificacion", id)
+    .select()
+    .single();
 
-  if (!notificacion) {
-    throw new Error("Notificación no encontrada");
+  if (error || !data) {
+    throw new Error(error?.message || "Notificación no encontrada");
   }
 
-  return notificacion;
+  return data;
 };
 
 // =====================================
@@ -59,22 +63,28 @@ const crearNotificacion = async ({
   id_usuario = null,
   id_asignacion = null,
 }) => {
-  try {
-    const [data] = await insertar("notificaciones", {
-      titulo,
-      descripcion,
-      rol_destino,
-      id_usuario,
-      id_asignacion,
-      leido: false,
-      fecha: new Date().toISOString(),
-    });
-    return data;
-  } catch (error) {
+  const { data, error } = await supabase
+    .from("notificaciones")
+    .insert([
+      {
+        titulo,
+        descripcion,
+        rol_destino,
+        id_usuario,
+        id_asignacion,
+        leido: false,
+        fecha: new Date().toISOString(),
+      },
+    ])
+    .select()
+    .single();
+
+  if (error) {
     // No relanzamos: una notificación fallida no debería tumbar la operación principal
     console.error("ERROR CREAR NOTIFICACION:", error.message);
     return undefined;
   }
+  return data;
 };
 
 // Envía la misma notificación a varios roles a la vez (broadcast)
@@ -87,7 +97,7 @@ const crearNotificacionBroadcast = async ({ titulo, descripcion, roles }) => {
     fecha: new Date().toISOString(),
   }));
 
-  return insertar("notificaciones", filas);
+  return resolver(await supabase.from("notificaciones").insert(filas).select());
 };
 
 module.exports = {

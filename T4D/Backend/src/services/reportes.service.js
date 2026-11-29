@@ -1,9 +1,30 @@
-const pool = require('../config/db');
+const supabase = require('../config/supabase');
+const { resolver } = require('../utils/db');
+
+// Supabase devuelve máximo 1000 filas por consulta; se piden en bloques para traerlas todas.
+const traerTodo = async (tabla, columnas, ordenar) => {
+  const filas = [];
+  const TAM = 1000;
+  for (let desde = 0; ; desde += TAM) {
+    let q = supabase.from(tabla).select(columnas);
+    if (ordenar) q = q.order(ordenar.columna, { ascending: ordenar.asc });
+    const lote = resolver(await q.range(desde, desde + TAM - 1));
+    filas.push(...lote);
+    if (lote.length < TAM) break;
+  }
+  return filas;
+};
+
+// Arma { id: fila } de una tabla de catálogo
+const mapaDe = async (tabla, columnaId, columnas) => {
+  const filas = resolver(await supabase.from(tabla).select(columnas));
+  return Object.fromEntries(filas.map((f) => [f[columnaId], f]));
+};
 
 // ─── MANTENIMIENTO ────────────────────────────────────────────────────────
 
 exports.getResumenVentas = async () => {
-  const { rows: data } = await pool.query('SELECT total FROM mantenimiento');
+  const data = await traerTodo('mantenimiento', 'total');
 
   const totales = data.map(v => parseFloat(v.total) || 0);
   const suma = totales.reduce((a, b) => a + b, 0);
@@ -17,11 +38,14 @@ exports.getResumenVentas = async () => {
 };
 
 exports.getVentasPorSucursal = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT m.total, s.nombre_sucursal
-    FROM mantenimiento m
-    LEFT JOIN sucursales s ON s.id_sucursal = m.id_sucursal
-  `);
+  const [mant, sucursales] = await Promise.all([
+    traerTodo('mantenimiento', 'total, id_sucursal'),
+    mapaDe('sucursales', 'id_sucursal', 'id_sucursal, nombre_sucursal'),
+  ]);
+  const data = mant.map(m => ({
+    total: m.total,
+    nombre_sucursal: sucursales[m.id_sucursal]?.nombre_sucursal,
+  }));
 
   const mapa = {};
   data.forEach(v => {
@@ -34,11 +58,14 @@ exports.getVentasPorSucursal = async () => {
 };
 
 exports.getVentasPorMetodoPago = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT m.total, mp.nombre_metodo
-    FROM mantenimiento m
-    LEFT JOIN metodos_pago mp ON mp.id_metodo_pago = m.id_metodo_pago
-  `);
+  const [mant, metodos] = await Promise.all([
+    traerTodo('mantenimiento', 'total, id_metodo_pago'),
+    mapaDe('metodos_pago', 'id_metodo_pago', 'id_metodo_pago, nombre_metodo'),
+  ]);
+  const data = mant.map(m => ({
+    total: m.total,
+    nombre_metodo: metodos[m.id_metodo_pago]?.nombre_metodo,
+  }));
 
   const mapa = {};
   data.forEach(v => {
@@ -52,26 +79,29 @@ exports.getVentasPorMetodoPago = async () => {
 
 // ─── INVENTARIO ────────────────────────────────────────────────────────────
 
-exports.getStockBajo = async () => {
-  const { rows } = await pool.query(`
-    SELECT id_producto, nombre_producto, stock_actual
-    FROM productos
-    WHERE activo = true AND stock_actual <= 5
-    ORDER BY stock_actual ASC
-  `);
-  return rows;
-};
+exports.getStockBajo = async () =>
+  resolver(
+    await supabase
+      .from('productos')
+      .select('id_producto, nombre_producto, stock_actual')
+      .eq('activo', true)
+      .lte('stock_actual', 5)
+      .order('stock_actual', { ascending: true })
+  );
 
 exports.getMovimientosInventario = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT m.id_movimiento, m.tipo_movimiento, m.cantidad, m.fecha_movimiento, m.observacion,
-           p.nombre_producto, u.username
-    FROM movimientos_inventario m
-    LEFT JOIN productos p ON p.id_producto = m.id_producto
-    LEFT JOIN usuarios u ON u.id_usuario = m.id_usuario
-    ORDER BY m.fecha_movimiento DESC
-    LIMIT 100
-  `);
+  const filas = resolver(
+    await supabase
+      .from('movimientos_inventario')
+      .select('id_movimiento, tipo_movimiento, cantidad, fecha_movimiento, observacion, productos ( nombre_producto ), usuarios ( username )')
+      .order('fecha_movimiento', { ascending: false })
+      .limit(100)
+  );
+  const data = filas.map(m => ({
+    ...m,
+    nombre_producto: m.productos?.nombre_producto,
+    username: m.usuarios?.username,
+  }));
 
   return data.map(m => ({
     id: m.id_movimiento,
@@ -85,13 +115,10 @@ exports.getMovimientosInventario = async () => {
 };
 
 exports.getValorizacionInventario = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT id_producto, nombre_producto, stock_actual, precio_actual
-    FROM productos
-    WHERE activo = true
-  `);
+  const data = await traerTodo('productos', 'id_producto, nombre_producto, stock_actual, precio_actual, activo');
+  const activos = data.filter(p => p.activo === true);
 
-  return data
+  return activos
     .map(p => ({
       id: p.id_producto,
       nombre: p.nombre_producto,
@@ -105,11 +132,15 @@ exports.getValorizacionInventario = async () => {
 // ─── CLIENTES ──────────────────────────────────────────────────────────────
 
 exports.getTopClientes = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT m.total, c.id_cliente, c.nombre_completo
-    FROM mantenimiento m
-    LEFT JOIN clientes c ON c.id_cliente = m.id_cliente
-  `);
+  const [mant, clientes] = await Promise.all([
+    traerTodo('mantenimiento', 'total, id_cliente'),
+    mapaDe('clientes', 'id_cliente', 'id_cliente, nombre_completo'),
+  ]);
+  const data = mant.map(m => ({
+    total: m.total,
+    id_cliente: m.id_cliente,
+    nombre_completo: clientes[m.id_cliente]?.nombre_completo,
+  }));
 
   const mapa = {};
   data.forEach(v => {
@@ -128,11 +159,15 @@ exports.getTopClientes = async () => {
 // ─── EMPLEADOS ─────────────────────────────────────────────────────────────
 
 exports.getRendimientoEmpleados = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT m.total, e.cedula, e.nombre_completo
-    FROM mantenimiento m
-    LEFT JOIN empleados e ON e.cedula = m.id_empleado_cajero
-  `);
+  const [mant, empleados] = await Promise.all([
+    traerTodo('mantenimiento', 'total, id_empleado_cajero'),
+    mapaDe('empleados', 'cedula', 'cedula, nombre_completo'),
+  ]);
+  const data = mant.map(m => ({
+    total: m.total,
+    cedula: empleados[m.id_empleado_cajero] ? m.id_empleado_cajero : null,
+    nombre_completo: empleados[m.id_empleado_cajero]?.nombre_completo,
+  }));
 
   const mapa = {};
   data.forEach(v => {
@@ -154,16 +189,11 @@ exports.getRendimientoEmpleados = async () => {
 // ─── FINANCIERO ────────────────────────────────────────────────────────────
 
 exports.getBalancePeriodo = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT valor, tipo_movimiento, fecha_movimiento
-    FROM movimientos_contables
-    ORDER BY fecha_movimiento DESC
-  `);
+  const data = await traerTodo('movimientos_contables', 'valor, tipo_movimiento, fecha_movimiento', { columna: 'fecha_movimiento', asc: false });
 
   const mapa = {};
   data.forEach(v => {
     if (!v.fecha_movimiento) return;
-    // fecha_movimiento puede venir como Date (timestamp) o como texto (date)
     const fechaTxt = v.fecha_movimiento instanceof Date
       ? v.fecha_movimiento.toISOString()
       : String(v.fecha_movimiento);
@@ -185,11 +215,16 @@ exports.getBalancePeriodo = async () => {
 // ─── PRODUCTOS MÁS USADOS ─────────────────────────────────────────────────
 
 exports.getMasVendidos = async () => {
-  const { rows: data } = await pool.query(`
-    SELECT d.cantidad, p.id_producto, p.nombre_producto, p.precio_actual
-    FROM detalle_asignacion d
-    LEFT JOIN productos p ON p.id_producto = d.id_producto
-  `);
+  const [detalle, productos] = await Promise.all([
+    traerTodo('detalle_asignacion', 'cantidad, id_producto'),
+    mapaDe('productos', 'id_producto', 'id_producto, nombre_producto, precio_actual'),
+  ]);
+  const data = detalle.map(d => ({
+    cantidad: d.cantidad,
+    id_producto: productos[d.id_producto] ? d.id_producto : null,
+    nombre_producto: productos[d.id_producto]?.nombre_producto,
+    precio_actual: productos[d.id_producto]?.precio_actual,
+  }));
 
   const mapa = {};
   data.forEach(d => {

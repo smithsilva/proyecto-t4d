@@ -3,6 +3,7 @@ import { useState } from "react";
 import Swal from "sweetalert2";
 import { User, Mail, Lock, Shield, UserPlus } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
+import { getHeaders } from "../../api/authHeader";
 
 // =========================================
 // PALETA (igual a Inventario.jsx)
@@ -108,58 +109,23 @@ function RegistroUsuarios() {
         throw new Error(`No se encontró el rol "${form.rol}" en la tabla roles`);
       }
 
-      // PASO 2 — CREAR EN SUPABASE AUTH (Email + Password)
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email: form.correo,
-        password: form.password,
-        options: {
-          data: {
-            username: form.nombre,
-            rol: form.rol,
-          },
-        },
+      // PASO 2 — CREAR EL USUARIO EN EL BACKEND
+      // (el backend lo crea en Supabase Auth + tabla usuarios y envía el correo)
+      const respuesta = await fetch(`${BACKEND_URL}/usuarios`, {
+        method: "POST",
+        headers: getHeaders(true),
+        body: JSON.stringify({
+          username: form.nombre,
+          email: form.correo,
+          password: form.password,
+          id_rol: rolData.id_rol,
+          codigo: codigo,
+        }),
       });
 
-      if (authError) throw authError;
-
-      const auth_id = authData.user?.id;
-      if (!auth_id) {
-        throw new Error("No se pudo obtener el ID de autenticación");
-      }
-
-      // PASO 3 — INSERTAR EN LA TABLA USUARIOS
-      const { error: insertError } = await supabase
-        .from("usuarios")
-        .insert([
-          {
-            username: form.nombre,
-            email: form.correo,
-            auth_id: auth_id,
-            codigo: codigo,
-            activo: true,
-            id_rol: rolData.id_rol,
-          },
-        ]);
-
-      if (insertError) {
-        // Evitamos dejar usuarios huérfanos en Auth si falla la inserción en BD
-        await supabase.auth.admin.deleteUser(auth_id).catch(() => {});
-        throw insertError;
-      }
-
-      // PASO 4 — ENVIAR CORREO (No bloquea el registro si el servidor de correos falla)
-      try {
-        await fetch(`${BACKEND_URL}/enviar-correo`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email: form.correo,
-            password: form.password,
-            codigo: codigo,
-          }),
-        });
-      } catch (errEmail) {
-        console.warn("El correo no pudo ser enviado directamente por el servidor local:", errEmail);
+      const resultado = await respuesta.json().catch(() => ({}));
+      if (!respuesta.ok) {
+        throw new Error(resultado.error || "No se pudo registrar el usuario");
       }
 
       // ÉXITO
@@ -169,7 +135,7 @@ function RegistroUsuarios() {
         html: `
           <p>El usuario <strong>${form.nombre}</strong> fue creado correctamente.</p>
           <p>Código de verificación: <strong style="font-size:20px;letter-spacing:4px">${codigo}</strong></p>
-          <p style="font-size:12px;color:#6b7280">Se ha intentado enviar un correo. Guarda este código, lo necesitará para iniciar sesión.</p>
+          <p style="font-size:12px;color:#6b7280">${resultado.correoEnviado ? "Se envió un correo con las credenciales." : "No se pudo enviar el correo."} Guarda este código, lo necesitará para iniciar sesión.</p>
         `,
         confirmButtonColor: DORADO_OSCURO,
       });
@@ -181,7 +147,7 @@ function RegistroUsuarios() {
 
       // Traducción de mensajes de error de Supabase
       let mensaje = error.message;
-      if (mensaje.includes("already registered") || mensaje.includes("User already registered")) {
+      if (mensaje.includes("already registered") || mensaje.includes("User already registered") || mensaje.includes("Ya existe")) {
         mensaje = "Este correo ya está registrado en el sistema.";
       } else if (mensaje.includes("invalid email")) {
         mensaje = "El correo electrónico no es válido.";
@@ -217,15 +183,16 @@ function RegistroUsuarios() {
         return Swal.fire("Error", "Usuario no encontrado en la base de datos", "error");
       }
 
-      await fetch(`${BACKEND_URL}/enviar-correo`, {
+      const respuesta = await fetch(`${BACKEND_URL}/usuarios/reenviar-correo`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: usuario.email,
-          password: "La contraseña registrada anteriormente",
-          codigo: usuario.codigo,
-        }),
+        headers: getHeaders(true),
+        body: JSON.stringify({ email: usuario.email }),
       });
+
+      if (!respuesta.ok) {
+        const err = await respuesta.json().catch(() => ({}));
+        throw new Error(err.error || "No se pudo enviar el correo");
+      }
 
       Swal.fire({
         icon: "success",

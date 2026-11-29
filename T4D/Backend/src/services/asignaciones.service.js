@@ -1,20 +1,24 @@
-const pool = require("../config/db");
+const supabase = require("../config/supabase");
+const { resolver } = require("../utils/db");
 
 const obtenerAsignaciones = async () => {
-  const { rows: asignaciones } = await pool.query(
-    "SELECT * FROM asignaciones_tareas ORDER BY fecha_asignacion DESC"
+  const asignaciones = resolver(
+    await supabase
+      .from("asignaciones_tareas")
+      .select("*")
+      .order("fecha_asignacion", { ascending: false })
   );
 
   const ids = [...new Set(asignaciones.map((a) => a.id_mecanico))].filter(
     (id) => id !== null && id !== undefined
   );
 
-  const { rows: usuarios } = ids.length
-    ? await pool.query(
-        "SELECT id_usuario, username FROM usuarios WHERE id_usuario = ANY($1)",
-        [ids]
-      )
-    : { rows: [] };
+  let usuarios = [];
+  if (ids.length) {
+    usuarios = resolver(
+      await supabase.from("usuarios").select("id_usuario, username").in("id_usuario", ids)
+    );
+  }
 
   const usuariosMap = Object.fromEntries(usuarios.map((u) => [u.id_usuario, u]));
 

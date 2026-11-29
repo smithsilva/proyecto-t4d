@@ -1,41 +1,23 @@
-const pool = require("../config/db");
+const supabase = require("../config/supabase");
 const cloudinary = require("../config/cloudinary");
-const { insertar, actualizar } = require("../utils/sql");
+const { resolver } = require("../utils/db");
 
-// Producto con sus relaciones anidadas (igual que el select de Supabase)
-const SELECT_PRODUCTO = `
-  SELECT p.*,
-    CASE WHEN c.id_categoria IS NULL THEN NULL ELSE json_build_object(
-      'nombre_categoria', c.nombre_categoria
-    ) END AS categorias,
-    CASE WHEN pr.id_proveedor IS NULL THEN NULL ELSE json_build_object(
-      'nombre_proveedor', pr.nombre_proveedor,
-      'nit', pr.nit
-    ) END AS proveedores,
-    CASE WHEN s.id_sucursal IS NULL THEN NULL ELSE json_build_object(
-      'nombre_sucursal', s.nombre_sucursal,
-      'ciudad', s.ciudad
-    ) END AS sucursales
-  FROM productos p
-  LEFT JOIN categorias c ON c.id_categoria = p.id_categoria
-  LEFT JOIN proveedores pr ON pr.id_proveedor = p.id_proveedor
-  LEFT JOIN sucursales s ON s.id_sucursal = p.id_sucursal`;
-
-const obtenerProductoCompleto = async (id) => {
-  const { rows } = await pool.query(`${SELECT_PRODUCTO} WHERE p.id_producto = $1`, [id]);
-  return rows;
-};
+// Producto con sus relaciones anidadas
+const SELECT_PRODUCTO =
+  "*, categorias ( nombre_categoria ), proveedores ( nombre_proveedor, nit ), sucursales ( nombre_sucursal, ciudad )";
 
 // =====================================
 // OBTENER PRODUCTOS
 // =====================================
 
-const obtenerProductos = async () => {
-  const { rows } = await pool.query(
-    `${SELECT_PRODUCTO} WHERE p.activo = true ORDER BY p.id_producto ASC`
+const obtenerProductos = async () =>
+  resolver(
+    await supabase
+      .from("productos")
+      .select(SELECT_PRODUCTO)
+      .eq("activo", true)
+      .order("id_producto", { ascending: true })
   );
-  return rows;
-};
 
 // =====================================
 // AGREGAR PRODUCTO
@@ -44,8 +26,12 @@ const obtenerProductos = async () => {
 const agregarProducto = async (producto) => {
   console.log("Producto a insertar:", producto);
 
-  const [creado] = await insertar("productos", { activo: true, ...producto });
-  return obtenerProductoCompleto(creado.id_producto);
+  return resolver(
+    await supabase
+      .from("productos")
+      .insert([{ activo: true, ...producto }])
+      .select(SELECT_PRODUCTO)
+  );
 };
 
 // =====================================
@@ -57,8 +43,13 @@ const editarProducto = async (id, producto) => {
   console.log("ID:", id);
   console.log("Datos:", producto);
 
-  await actualizar("productos", "id_producto", id, producto);
-  return obtenerProductoCompleto(id);
+  return resolver(
+    await supabase
+      .from("productos")
+      .update(producto)
+      .eq("id_producto", id)
+      .select(SELECT_PRODUCTO)
+  );
 };
 
 // =====================================
@@ -68,17 +59,17 @@ const editarProducto = async (id, producto) => {
 const eliminarProducto = async (id) => {
   console.log("Eliminando producto:", id);
 
-  try {
-    await pool.query("DELETE FROM productos WHERE id_producto = $1", [id]);
-    return { desactivado: false };
-  } catch (error) {
-    // 23503 = tiene movimientos / asignaciones asociadas -> borrado lógico
-    if (error.code === "23503") {
-      await pool.query("UPDATE productos SET activo = false WHERE id_producto = $1", [id]);
-      return { desactivado: true };
-    }
-    throw error;
+  const { error } = await supabase.from("productos").delete().eq("id_producto", id);
+
+  if (!error) return { desactivado: false };
+
+  // 23503 = tiene movimientos / asignaciones asociadas -> borrado lógico
+  if (error.code === "23503") {
+    resolver(await supabase.from("productos").update({ activo: false }).eq("id_producto", id));
+    return { desactivado: true };
   }
+
+  throw new Error(error.message);
 };
 
 // =====================================
@@ -90,8 +81,13 @@ const actualizarParcialProducto = async (id, datos) => {
   console.log("ID:", id);
   console.log("Datos:", datos);
 
-  await actualizar("productos", "id_producto", id, datos);
-  return obtenerProductoCompleto(id);
+  return resolver(
+    await supabase
+      .from("productos")
+      .update(datos)
+      .eq("id_producto", id)
+      .select(SELECT_PRODUCTO)
+  );
 };
 
 // =====================================
@@ -144,12 +140,14 @@ const eliminarImagenCloudinary = async (url) => {
 // =====================================
 
 const obtenerImagenProducto = async (id) => {
-  const { rows } = await pool.query(
-    "SELECT imagen FROM productos WHERE id_producto = $1",
-    [id]
-  );
-  if (rows.length === 0) throw new Error("Producto no encontrado");
-  return rows[0].imagen || null;
+  const { data, error } = await supabase
+    .from("productos")
+    .select("imagen")
+    .eq("id_producto", id)
+    .single();
+
+  if (error || !data) throw new Error("Producto no encontrado");
+  return data.imagen || null;
 };
 
 module.exports = {

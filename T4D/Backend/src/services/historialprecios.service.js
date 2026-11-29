@@ -1,60 +1,55 @@
-const pool = require("../config/db");
-const { insertar, actualizar } = require("../utils/sql");
+const supabase = require("../config/supabase");
+const { resolver } = require("../utils/db");
 
 // =====================================
 // PRODUCTOS
 // =====================================
 
-const obtenerProductos = async () => {
-  const { rows } = await pool.query(
-    "SELECT id_producto, nombre_producto, precio_actual, activo FROM productos ORDER BY nombre_producto ASC"
+const obtenerProductos = async () =>
+  resolver(
+    await supabase
+      .from("productos")
+      .select("id_producto, nombre_producto, precio_actual, activo")
+      .order("nombre_producto", { ascending: true })
   );
-  return rows;
-};
 
-// Crea un producto nuevo y registra el precio inicial en el historial
-// (en una transacción: si falla el historial, no queda el producto)
+// Crea un producto nuevo y registra el precio inicial en el historial.
+// Supabase no tiene transacciones desde el cliente: si falla el historial,
+// se borra el producto recién creado para no dejarlo a medias.
 const crearProducto = async ({ nombre_producto, precio_inicial, motivo }) => {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  const [producto] = resolver(
+    await supabase
+      .from("productos")
+      .insert([{ nombre_producto, precio_actual: precio_inicial, activo: true }])
+      .select()
+  );
 
-    const [producto] = await insertar(
-      "productos",
-      { nombre_producto, precio_actual: precio_inicial, activo: true },
-      client
-    );
+  const { error } = await supabase.from("historial_precios").insert([
+    {
+      id_producto: producto.id_producto,
+      precio_anterior: 0,
+      precio_nuevo: precio_inicial,
+      motivo: motivo || "Creación de producto",
+      fecha_cambio: new Date().toISOString(),
+    },
+  ]);
 
-    await insertar(
-      "historial_precios",
-      {
-        id_producto: producto.id_producto,
-        precio_anterior: 0,
-        precio_nuevo: precio_inicial,
-        motivo: motivo || "Creación de producto",
-        fecha_cambio: new Date().toISOString(),
-      },
-      client
-    );
-
-    await client.query("COMMIT");
-    return producto;
-  } catch (error) {
-    await client.query("ROLLBACK");
+  if (error) {
     console.error("ERROR CREAR PRODUCTO:", error);
-    throw error;
-  } finally {
-    client.release();
+    await supabase.from("productos").delete().eq("id_producto", producto.id_producto);
+    throw new Error(error.message);
   }
+
+  return producto;
 };
 
-// Edita nombre y/o precio de un producto. Si el precio cambia, exige motivo y registra historial.
+// Edita nombre y/o precio. Si el precio cambia, exige motivo y registra historial.
 const editarProducto = async (id, { nombre_producto, precio_nuevo, motivo }) => {
-  const { rows } = await pool.query(
-    "SELECT id_producto, nombre_producto, precio_actual FROM productos WHERE id_producto = $1",
-    [id]
-  );
-  const productoActual = rows[0];
+  const { data: productoActual } = await supabase
+    .from("productos")
+    .select("id_producto, nombre_producto, precio_actual")
+    .eq("id_producto", id)
+    .single();
 
   if (!productoActual) {
     const err = new Error("Producto no encontrado");
@@ -82,58 +77,51 @@ const editarProducto = async (id, { nombre_producto, precio_nuevo, motivo }) => 
     return productoActual;
   }
 
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  const [productoActualizado] = resolver(
+    await supabase.from("productos").update(updates).eq("id_producto", id).select()
+  );
 
-    const [productoActualizado] = await actualizar(
-      "productos",
-      "id_producto",
-      id,
-      updates,
-      client
-    );
+  if (cambioPrecio) {
+    const { error } = await supabase.from("historial_precios").insert([
+      {
+        id_producto: id,
+        precio_anterior: precioAnterior,
+        precio_nuevo: precioNumero,
+        motivo,
+        fecha_cambio: new Date().toISOString(),
+      },
+    ]);
 
-    if (cambioPrecio) {
-      await insertar(
-        "historial_precios",
-        {
-          id_producto: id,
-          precio_anterior: precioAnterior,
-          precio_nuevo: precioNumero,
-          motivo,
-          fecha_cambio: new Date().toISOString(),
-        },
-        client
-      );
+    if (error) {
+      console.error("ERROR EDITAR PRODUCTO:", error);
+      // Revierte el cambio para no dejar el precio modificado sin historial
+      await supabase
+        .from("productos")
+        .update({ nombre_producto: productoActual.nombre_producto, precio_actual: precioAnterior })
+        .eq("id_producto", id);
+      throw new Error(error.message);
     }
-
-    await client.query("COMMIT");
-    return productoActualizado;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    console.error("ERROR EDITAR PRODUCTO:", error);
-    throw error;
-  } finally {
-    client.release();
   }
+
+  return productoActualizado;
 };
 
 const cambiarEstadoProducto = async (id, activo) => {
-  const [producto] = await actualizar("productos", "id_producto", id, { activo });
-  if (!producto) {
+  const data = resolver(
+    await supabase.from("productos").update({ activo }).eq("id_producto", id).select()
+  );
+  if (!data || data.length === 0) {
     const err = new Error("Producto no encontrado");
     err.status = 404;
     throw err;
   }
-  return producto;
+  return data[0];
 };
 
 const eliminarProducto = async (id) => {
-  try {
-    await pool.query("DELETE FROM productos WHERE id_producto = $1", [id]);
-    return true;
-  } catch (error) {
+  const { error } = await supabase.from("productos").delete().eq("id_producto", id);
+
+  if (error) {
     // Violación de llave foránea
     if (error.code === "23503") {
       const err = new Error(
@@ -142,29 +130,31 @@ const eliminarProducto = async (id) => {
       err.status = 409;
       throw err;
     }
-    throw error;
+    throw new Error(error.message);
   }
+  return true;
 };
 
 // =====================================
 // HISTORIAL DE PRECIOS
 // =====================================
 
-const obtenerHistorial = async () => {
-  const { rows } = await pool.query("SELECT * FROM historial_precios ORDER BY id_historial DESC");
-  return rows;
-};
-
-const obtenerHistorialPorProducto = async (idProducto) => {
-  const { rows } = await pool.query(
-    "SELECT * FROM historial_precios WHERE id_producto = $1 ORDER BY id_historial DESC",
-    [idProducto]
+const obtenerHistorial = async () =>
+  resolver(
+    await supabase.from("historial_precios").select("*").order("id_historial", { ascending: false })
   );
-  return rows;
-};
+
+const obtenerHistorialPorProducto = async (idProducto) =>
+  resolver(
+    await supabase
+      .from("historial_precios")
+      .select("*")
+      .eq("id_producto", idProducto)
+      .order("id_historial", { ascending: false })
+  );
 
 const eliminarRegistroHistorial = async (id) => {
-  await pool.query("DELETE FROM historial_precios WHERE id_historial = $1", [id]);
+  resolver(await supabase.from("historial_precios").delete().eq("id_historial", id));
   return true;
 };
 
