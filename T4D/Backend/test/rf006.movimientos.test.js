@@ -1,4 +1,3 @@
-
 // RF-006 — Registrar y consultar movimientos de inventario
 const request = require("supertest");
 const app = require("../src/app");
@@ -68,5 +67,6 @@ describe("RF-006 · POST /movimientos", () => {
     simularTablas(supabase, { movimientos_inventario: consulta({ data: null, error: { message: "violación de restricción" } }) });
     const res = await request(app).post("/movimientos").set(headers(ROLES.ADMIN)).send(nuevo);
     expect(res.status).toBe(500);
+    expect(res.body.error).toBe("violación de restricción");
   });
 });
