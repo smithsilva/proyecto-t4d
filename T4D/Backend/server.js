@@ -21,11 +21,6 @@ app.get("/", (req, res) => {
   res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
 });
 
-// ── RUTA PRINCIPAL (Puesta antes del middleware para poder probarla sin API Key en el navegador) ──
-app.get("/", (req, res) => {
-  res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
-});
-
 // ── MIDDLEWARE API KEY (Opcional: puedes comentarlo si tus pruebas del SENA no lo exigen) ──
 app.use((req, res, next) => {
   // Las peticiones OPTIONS (preflight del navegador) no llevan API key
@@ -66,8 +61,11 @@ app.get("/", (req, res) => {
   res.json({ status: "ok", message: "Servidor T4D corriendo 🚀" });
 });
 
-// ── INICIAR SERVIDOR ──
-app.listen(PORT, () => {
-  console.log(`Servidor corriendo en http://localhost:${PORT}`);
-  console.log("FRONTEND_URL cargada:", process.env.FRONTEND_URL);
-});
+// ── INICIAR SERVIDOR (solo en local; en Vercel se exporta la app) ──
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`Servidor corriendo en http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;
