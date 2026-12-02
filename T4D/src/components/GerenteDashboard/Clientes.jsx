@@ -1,4 +1,5 @@
 import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, alerta, confirmar } from "../../utils/alertas";
 import { useState, useEffect } from "react";
 import {
   UserRound, UserCheck, CalendarDays, MapPin,
@@ -81,9 +82,20 @@ export default function GestionClientes() {
   });
 
   const deleteClient = async (id) => {
-    if (!window.confirm("¿Seguro que deseas eliminar este cliente?")) return;
+    const ok = await confirmar({
+      title: "¿Eliminar este cliente?",
+      text: "Esta acción no se puede deshacer.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
     const { error } = await supabase.from("clientes").delete().eq("id_cliente", id);
-    if (!error) await obtenerClientes();
+    if (error) {
+      alerta({ icon: "error", title: "No se pudo eliminar el cliente", text: error.message });
+      return;
+    }
+    await obtenerClientes();
+    notificar.exito("Cliente eliminado");
   };
 
   const toggleEstado = async (id) => {
@@ -107,6 +119,7 @@ export default function GestionClientes() {
       return;
     }
     await obtenerClientes();
+    notificar.exito("Cliente actualizado", "Los cambios se guardaron correctamente.");
     setEditCliente(null);
     setErrorMsg("");
   };
@@ -121,6 +134,7 @@ export default function GestionClientes() {
       return;
     }
     await obtenerClientes();
+    notificar.exito("Cliente creado", `"${datosAEnviar.nombre_completo}" se registró correctamente.`);
     setMostrarNuevo(false);
     setNuevoForm({ tipo_documento: "CC", numero_documento: "", nombre_completo: "", telefono: "", email: "", estado: "Activo" });
   };

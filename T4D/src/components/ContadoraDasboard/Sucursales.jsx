@@ -6,6 +6,7 @@ import {
   eliminarSucursalApi,
 } from "../../api/sucursalesApi";
 import { Search, Plus, Eye, Pencil, Trash2, Building2, MapPin, Phone, Clock3, X, Save, Filter } from "lucide-react";
+import { notificar, alerta, confirmar } from "../../utils/alertas";
 
 // ─── PALETA (igual a Inventario) ─────────────────────────────────────────────
 const DORADO        = "#d4a743";
@@ -85,19 +86,27 @@ export default function Sucursales() {
       if (modoEdicion) await actualizarSucursalApi(sucursalEditar.id_sucursal, sucursal);
       else await agregarSucursalApi(sucursal);
       await cargarSucursales();
+      notificar.exito(modoEdicion ? "Sucursal actualizada" : "Sucursal creada", `"${sucursal.nombre_sucursal}" se guardó correctamente.`);
       cerrar();
     } catch (err) {
-      alert("Error al guardar: " + err.message);
+      alerta({ icon: "error", title: "No se pudo guardar la sucursal", text: err.message });
     }
   };
 
   const eliminarSucursal = async (id) => {
-    if (!window.confirm("¿Eliminar sucursal?")) return;
+    const ok = await confirmar({
+      title: "¿Eliminar sucursal?",
+      text: "Esta acción no se puede deshacer.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
     try {
       await eliminarSucursalApi(id);
       await cargarSucursales();
+      notificar.exito("Sucursal eliminada");
     } catch (err) {
-      alert("Error al eliminar: " + err.message);
+      alerta({ icon: "error", title: "No se pudo eliminar la sucursal", text: err.message });
     }
   };
 

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "../../supabase/SupabaseClient";
 import { Filter, Search, X, Plus } from "lucide-react";
+import { notificar, alerta } from "../../utils/alertas";
 
 const DORADO        = "#d4a743";
 const DORADO_OSCURO = "#8c6b3f";
@@ -198,11 +199,11 @@ export default function AsignacionTareas() {
     // 1) Bloqueo inmediato contra doble clic / doble submit
     if (enviandoRef.current) return;
 
-    if (!form.vehiculo.trim())                                               return alert("El vehículo es obligatorio.");
-    if (!form.id_mecanico)                                                   return alert("Selecciona el mecánico a asignar.");
-    if (!form.costo || isNaN(Number(form.costo)) || Number(form.costo) <= 0) return alert("Ingresa un costo válido.");
-    if (!form.id_metodo_pago)                                                return alert("Selecciona un método de pago.");
-    if (!form.id_sucursal)                                                   return alert("Selecciona la sucursal.");
+    if (!form.vehiculo.trim())                                               return notificar.aviso("El vehículo es obligatorio.");
+    if (!form.id_mecanico)                                                   return notificar.aviso("Selecciona el mecánico a asignar.");
+    if (!form.costo || isNaN(Number(form.costo)) || Number(form.costo) <= 0) return notificar.aviso("Ingresa un costo válido.");
+    if (!form.id_metodo_pago)                                                return notificar.aviso("Selecciona un método de pago.");
+    if (!form.id_sucursal)                                                   return notificar.aviso("Selecciona la sucursal.");
 
     enviandoRef.current = true;
     setGuardando(true);
@@ -228,7 +229,7 @@ export default function AsignacionTareas() {
         .single();
 
       if (errInsert) {
-        alert("Error al guardar: " + errInsert.message);
+        alerta({ icon: "error", title: "No se pudo crear la asignación", text: errInsert.message });
         return;
       }
 
@@ -264,6 +265,7 @@ export default function AsignacionTareas() {
       if (errNotif) console.error("Error creando notificación:", errNotif.message);
 
       await cargarAsignaciones();
+      notificar.exito("Tarea asignada", "El mecánico recibirá una notificación.");
       cerrarModal();
     } finally {
       setGuardando(false);

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import { Eye, Package, X, Plus, Filter, Search, Trash2, Pencil } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, alerta, confirmar } from "../../utils/alertas";
 
 // =====================================================
 // CONFIG DEL BACKEND
@@ -203,12 +204,12 @@ function Inventario({ usuario }) {
     if (!file) { setArchivo(null); setPreview(null); return; }
 
     if (!file.type.startsWith("image/")) {
-      alert("Solo se permiten imágenes.");
+      notificar.aviso("Solo se permiten imágenes.");
       e.target.value = "";
       return;
     }
     if (file.size > MAX_MB * 1024 * 1024) {
-      alert(`La imagen no puede superar los ${MAX_MB} MB.`);
+      notificar.aviso(`La imagen no puede superar los ${MAX_MB} MB.`);
       e.target.value = "";
       return;
     }
@@ -328,7 +329,7 @@ function Inventario({ usuario }) {
         urlImagenNueva = await subirImagen(archivoEdit);
       } catch (e) {
         console.error("Error al subir imagen:", e);
-        alert(mensajeErrorImagen(e));
+        alerta({ icon: "error", title: "No se pudo subir la imagen", text: mensajeErrorImagen(e) });
         setGuardando(false);
         return;
       }
@@ -352,7 +353,7 @@ function Inventario({ usuario }) {
 
     if (error) {
       logError("Error al actualizar producto:", error);
-      alert(`No se pudo guardar el producto.\n${error.code}: ${error.message}`);
+      alerta({ icon: "error", title: "No se pudo guardar el producto", text: `${error.code}: ${error.message}` });
       setGuardando(false);
       return;
     }
@@ -395,10 +396,13 @@ function Inventario({ usuario }) {
   };
 
   const eliminarProducto = async (p) => {
-    const confirmar = window.confirm(
-      `¿Seguro que deseas eliminar "${p.nombre_producto}"?\n\nSi tiene movimientos o asignaciones asociadas, se desactivará en lugar de borrarse.`
-    );
-    if (!confirmar) return;
+    const ok = await confirmar({
+      title: `¿Eliminar "${p.nombre_producto}"?`,
+      text: "Si tiene movimientos o asignaciones asociadas, se desactivará en lugar de borrarse.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
 
     const { error } = await supabase
       .from("productos")
@@ -415,13 +419,13 @@ function Inventario({ usuario }) {
 
         if (errorUpdate) {
           logError("Error al desactivar producto:", errorUpdate);
-          alert(`No se pudo desactivar el producto.\n${errorUpdate.code}: ${errorUpdate.message}`);
+          alerta({ icon: "error", title: "No se pudo desactivar el producto", text: `${errorUpdate.code}: ${errorUpdate.message}` });
           return;
         }
-        alert("El producto tiene movimientos o asignaciones asociadas, por eso fue desactivado en lugar de eliminado.");
+        notificar.info("Producto desactivado", "Tenía movimientos o asignaciones asociadas, por eso se desactivó en lugar de eliminarse.");
       } else {
         logError("Error al eliminar producto:", error);
-        alert(`No se pudo eliminar el producto.\n${error.code}: ${error.message}`);
+        alerta({ icon: "error", title: "No se pudo eliminar el producto", text: `${error.code}: ${error.message}` });
         return;
       }
     }
@@ -430,7 +434,7 @@ function Inventario({ usuario }) {
   };
 
   const crearProducto = async () => {
-    if (!formNuevo.nombre_producto.trim()) { alert("El nombre del producto es obligatorio."); return; }
+    if (!formNuevo.nombre_producto.trim()) { notificar.aviso("El nombre del producto es obligatorio."); return; }
     setCreando(true);
 
     // 1. Subir la imagen (si eligió una)
@@ -440,7 +444,7 @@ function Inventario({ usuario }) {
         urlImagen = await subirImagen(archivoNuevo);
       } catch (e) {
         console.error("Error al subir imagen:", e);
-        alert(mensajeErrorImagen(e));
+        alerta({ icon: "error", title: "No se pudo subir la imagen", text: mensajeErrorImagen(e) });
         setCreando(false);
         return;
       }
@@ -475,7 +479,7 @@ function Inventario({ usuario }) {
 
     if (error) {
       logError("Error al crear producto:", error);
-      alert(`No se pudo crear el producto.\n${error.code}: ${error.message}`);
+      alerta({ icon: "error", title: "No se pudo crear el producto", text: `${error.code}: ${error.message}` });
       return;
     }
 
@@ -517,9 +521,11 @@ function Inventario({ usuario }) {
         .maybeSingle();
 
       if (!confirmado) {
-        alert("No se pudo confirmar que el producto quedó guardado. Recarga la página y revisa el inventario.");
+        alerta({ icon: "warning", title: "Revisa el inventario", text: "No se pudo confirmar que el producto quedó guardado. Recarga la página y revisa el inventario." });
       } else if (avisos.length > 0) {
-        alert(`El producto se creó, pero no se pudo registrar ${avisos.join(" ni ")}. Avisa al administrador.`);
+        alerta({ icon: "warning", title: "Producto creado con avisos", text: `El producto se creó, pero no se pudo registrar ${avisos.join(" ni ")}. Avisa al administrador.` });
+      } else {
+        notificar.exito("Producto creado", `"${productoCreado.nombre_producto}" se agregó al inventario.`);
       }
 
       // Agregamos el proveedor para que se vea en la tabla sin recargar

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Eye, Package, X, Plus, Filter, Search } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, alerta } from "../../utils/alertas";
 
 function Inventario() {
   const [busqueda,        setBusqueda]        = useState("");
@@ -158,7 +159,7 @@ function Inventario() {
 
   const crearProducto = async () => {
     if (!formNuevo.nombre_producto.trim()) {
-      alert("El nombre del producto es obligatorio.");
+      notificar.aviso("El nombre del producto es obligatorio.");
       return;
     }
     setCreando(true);
@@ -177,10 +178,12 @@ function Inventario() {
     const { data, error } = await supabase.from("productos").insert([payload]).select();
     setCreando(false);
 
-    if (error) { console.error("Error al crear producto:", error); alert("No se pudo crear el producto."); return; }
+    if (error) { console.error("Error al crear producto:", error); alerta({ icon: "error", title: "No se pudo crear el producto", text: error.message }); return; }
 
-    if (data && data.length > 0) setProductos((prev) => [data[0], ...prev]);
-    else recargar();
+    if (data && data.length > 0) {
+      setProductos((prev) => [data[0], ...prev]);
+      notificar.exito("Producto creado", `"${data[0].nombre_producto}" se agregó al inventario.`);
+    } else recargar();
 
     setFormNuevo({ nombre_producto: "", descripcion: "", precio_actual: "", stock_actual: "", unidad_medida: "", codigo_barras: "", id_categoria: "", id_proveedor: "" });
     setMostrarCrear(false);

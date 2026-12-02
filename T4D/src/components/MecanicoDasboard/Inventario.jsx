@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Eye, Package, X, Plus, Filter, Search } from "lucide-react";
 import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, alerta } from "../../utils/alertas";
 
 function Inventario({ usuario }) {
   const [busqueda,        setBusqueda]        = useState("");
@@ -139,7 +140,7 @@ function Inventario({ usuario }) {
   const nombreCategoria = (id) => categorias.find((c) => c.id_categoria == id)?.nombre_categoria || "Sin categoría";
 
   const crearProducto = async () => {
-    if (!formNuevo.nombre_producto.trim()) { alert("El nombre del producto es obligatorio."); return; }
+    if (!formNuevo.nombre_producto.trim()) { notificar.aviso("El nombre del producto es obligatorio."); return; }
     setCreando(true);
 
     const payload = {
@@ -162,7 +163,7 @@ function Inventario({ usuario }) {
 
     setCreando(false);
 
-    if (error) { console.error("Error al crear producto:", error); alert("No se pudo crear el producto."); return; }
+    if (error) { console.error("Error al crear producto:", error); alerta({ icon: "error", title: "No se pudo crear el producto", text: error.message }); return; }
 
     if (data && data.length > 0) {
       const productoCreado = data[0];
@@ -202,9 +203,11 @@ function Inventario({ usuario }) {
         .maybeSingle();
 
       if (!confirmado) {
-        alert("No se pudo confirmar que el producto quedó guardado. Recarga la página y revisa el inventario.");
+        alerta({ icon: "warning", title: "Revisa el inventario", text: "No se pudo confirmar que el producto quedó guardado. Recarga la página y revisa el inventario." });
       } else if (avisos.length > 0) {
-        alert(`El producto se creó, pero no se pudo registrar ${avisos.join(" ni ")}. Avisa al administrador.`);
+        alerta({ icon: "warning", title: "Producto creado con avisos", text: `El producto se creó, pero no se pudo registrar ${avisos.join(" ni ")}. Avisa al administrador.` });
+      } else {
+        notificar.exito("Producto creado", `"${productoCreado.nombre_producto}" se agregó al inventario.`);
       }
 
       setProductos((prev) => [productoCreado, ...prev]);

@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { supabase } from "../../supabase/SupabaseClient";
 import { Filter, Search, Pencil, X, Eye, Trash2, ToggleLeft } from "lucide-react";
+import { notificar, alerta, confirmar } from "../../utils/alertas";
 
 const DORADO          = "#d4a743";
 const DORADO_OSCURO   = "#8c6b3f";
@@ -131,11 +132,11 @@ export default function HistorialPrecios({ usuario }) {
     if (!productoSel) return;
     const precioAnterior = Number(productoSel.precio_actual);
     const precioNuevo    = Number(nuevoPrecio);
-    if (!nuevoPrecio || isNaN(precioNuevo) || precioNuevo <= 0) { alert("Ingresa un precio válido."); return; }
-    if (!motivo.trim()) { alert("El motivo es obligatorio."); return; }
+    if (!nuevoPrecio || isNaN(precioNuevo) || precioNuevo <= 0) { notificar.aviso("Ingresa un precio válido."); return; }
+    if (!motivo.trim()) { notificar.aviso("El motivo es obligatorio."); return; }
     setGuardando(true);
     const { error } = await supabase.from("productos").update({ precio_actual: precioNuevo }).eq("id_producto", productoSel.id_producto);
-    if (error) { alert("No se pudo actualizar el precio."); setGuardando(false); return; }
+    if (error) { alerta({ icon: "error", title: "No se pudo actualizar el precio" }); setGuardando(false); return; }
     const { error: errorHist } = await supabase.from("historial_precios").insert([{
       id_producto: productoSel.id_producto, precio_anterior: precioAnterior,
       precio_nuevo: precioNuevo, motivo: motivo.trim(), fecha_cambio: new Date().toISOString(),
@@ -143,29 +144,43 @@ export default function HistorialPrecios({ usuario }) {
     if (errorHist) {
       // Si no quedó el registro en el historial, devolvemos el precio anterior
       await supabase.from("productos").update({ precio_actual: precioAnterior }).eq("id_producto", productoSel.id_producto);
-      alert("No se pudo registrar el cambio en el historial, por eso el precio no fue modificado.");
+      alerta({ icon: "warning", title: "Precio no modificado", text: "No se pudo registrar el cambio en el historial, por eso el precio no fue modificado." });
       setGuardando(false);
       return;
     }
     setGuardando(false);
     setModalEditar(false);
     setProductoSel(null);
+    notificar.exito("Precio actualizado", "El cambio quedó registrado en el historial.");
     cargarTodo();
   };
 
   // ── Eliminar registro ──────────────────────────────────────────────────────
   const eliminarRegistro = async (id) => {
-    if (!window.confirm("¿Eliminar este registro del historial? Esta acción no se puede deshacer.")) return;
+    const ok = await confirmar({
+      title: "¿Eliminar este registro?",
+      text: "Se eliminará del historial. Esta acción no se puede deshacer.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
     await supabase.from("historial_precios").delete().eq("id_historial", id);
     setHistorial((prev) => prev.filter((h) => h.id_historial !== id));
+    notificar.exito("Registro eliminado");
   };
 
   // ── Activar / Desactivar producto ──────────────────────────────────────────
   const toggleProducto = async (idProducto, activo) => {
     const accion = activo ? "desactivar" : "activar";
-    if (!window.confirm(`¿Deseas ${accion} este producto en el inventario?`)) return;
+    const ok = await confirmar({
+      title: `¿Deseas ${accion} este producto?`,
+      text: "El cambio se verá reflejado en el inventario.",
+      confirmText: `Sí, ${accion}`,
+    });
+    if (!ok) return;
     await supabase.from("productos").update({ activo: !activo }).eq("id_producto", idProducto);
     setProductos((prev) => prev.map((p) => p.id_producto === idProducto ? { ...p, activo: !activo } : p));
+    notificar.exito(activo ? "Producto desactivado" : "Producto activado");
   };
 
   return (

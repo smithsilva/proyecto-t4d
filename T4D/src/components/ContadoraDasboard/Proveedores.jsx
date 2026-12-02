@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, confirmar } from "../../utils/alertas";
 import { Search, Plus, Eye, Pencil, Trash2, Phone, Mail, MapPin, Building2, X, Save, Filter } from "lucide-react";
 
 // ─── PALETA (igual a Inventario) ─────────────────────────────────────────────
@@ -90,6 +91,7 @@ export default function Proveedores() {
       if (error) { setError("Error al agregar: " + error.message); return; }
     }
     await cargarProveedores();
+    notificar.exito(modoEdicion ? "Proveedor actualizado" : "Proveedor creado", `"${payload.nombre_proveedor}" se guardó correctamente.`);
     cerrarModal();
   };
 
@@ -101,10 +103,19 @@ export default function Proveedores() {
   };
 
   const eliminarProveedor = async (id) => {
-    if (!window.confirm("¿Eliminar proveedor?")) return;
+    const ok = await confirmar({
+      title: "¿Eliminar proveedor?",
+      text: "Esta acción no se puede deshacer.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
     const { error } = await supabase.from("proveedores").delete().eq("id_proveedor", id);
     if (error) setError("Error al eliminar: " + error.message);
-    else await cargarProveedores();
+    else {
+      await cargarProveedores();
+      notificar.exito("Proveedor eliminado");
+    }
   };
 
   const cerrarModal = () => {

@@ -1,475 +1,488 @@
-import { useState, useMemo, useEffect } from "react";
-import { Filter, Search, Pencil, X, Eye, ToggleLeft } from "lucide-react";
-import {
-  obtenerProductosApi,
-  editarProductoApi,
-  cambiarEstadoProductoApi,
-  obtenerHistorialApi,
-} from "../../api/Historialpreciosapi";
+import { useState, useEffect } from "react";
+import { Eye, Package, X, Plus, Filter, Search } from "lucide-react";
+import { supabase } from "../../supabase/SupabaseClient";
+import { notificar, alerta } from "../../utils/alertas";
 
-const DORADO          = "#d4a743";
-const DORADO_OSCURO   = "#8c6b3f";
-const DORADO_CLARO    = "#e7c98a";
-const FONDO           = "#f7f1e3";
-const ENCABEZADO      = "#13202e";
-const TEXTO_ENCABEZADO = "#e7c98a";
-const BTN_GRAD        = "linear-gradient(135deg, #c9941f, #8c6b3f)";
+function Inventario() {
+  const [busqueda,        setBusqueda]        = useState("");
+  const [filtroEstado,    setFiltroEstado]    = useState("todos");
+  const [filtroCategoria, setFiltroCategoria] = useState("todas");
+  const [filtroRol,       setFiltroRol]       = useState("todos");
+  const [filtroUnidad,    setFiltroUnidad]    = useState("todas");
+  const [filtroProveedor, setFiltroProveedor] = useState("todos");
+  const [productos,       setProductos]       = useState([]);
+  const [categorias,      setCategorias]      = useState([]);
+  const [proveedores,     setProveedores]     = useState([]);
+  const [verProducto,     setVerProducto]     = useState(null);
+  const [cargando,        setCargando]        = useState(false);
+  const [mostrarCrear,    setMostrarCrear]    = useState(false);
+  const [formNuevo,       setFormNuevo]       = useState({
+    nombre_producto: "",
+    descripcion:     "",
+    precio_actual:   "",
+    stock_actual:    "",
+    unidad_medida:   "",
+    codigo_barras:   "",
+    id_categoria:    "",
+    id_proveedor:    "",
+  });
+  const [creando, setCreando] = useState(false);
 
-// ─── PERMISOS POR ROL ─────────────────────────────────────────────────────────
-// Esto solo controla qué botones se MUESTRAN. La seguridad real la aplica el
-// backend (verificarRol en historialPrecios.routes.js), así que aunque alguien
-// manipule el frontend, el servidor rechaza la petición si el rol no coincide.
-// admin     → ver, cambiar precio, desactivar/activar producto
-// gerente   → solo ver
-// contadora → solo ver
-// Crear y eliminar productos se hace SOLO desde Inventario. Aquí únicamente
-// se cambia el precio de un producto que ya existe (y queda registrado).
-const permisos = {
-  admin:     { editar: true,  desactivar: true  },
-  gerente:   { editar: false, desactivar: false },
-  contadora: { editar: false, desactivar: false },
+  const DORADO           = "#d4a743";
+  const DORADO_OSCURO    = "#8c6b3f";
+  const DORADO_CLARO     = "#e7c98a";
+  const FONDO            = "#f7f1e3";
+  const ENCABEZADO       = "#13202e";
+  const TEXTO_ENCABEZADO = "#e7c98a";
+
+  useEffect(() => {
+    recargar();
+    obtenerCategorias();
+    obtenerProveedores();
+  }, []);
+
+ const recargar = async () => {
+  setCargando(true);
+
+  const [{ data: prods, error }, { data: provs }] = await Promise.all([
+    supabase
+      .from("productos")
+      .select(`*, usuarios(id_usuario, username, rol)`)
+      .eq("activo", true)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("proveedores")
+      .select("id_proveedor, nombre_proveedor, nit"),
+  ]);
+
+  if (error) { console.error("Error al cargar productos:", error); setCargando(false); return; }
+
+  const provsMap = Object.fromEntries(
+    (provs || []).map((p) => [p.id_proveedor, p])
+  );
+
+  setProductos(
+    (prods || []).map((p) => ({
+      ...p,
+      proveedores: provsMap[p.id_proveedor] || null,
+    }))
+  );
+
+  setCargando(false);
 };
-
-const fmt = (n) =>
-  "$ " + Number(n).toLocaleString("es-CO", { minimumFractionDigits: 0 });
-
-function getVariacion(anterior, nuevo) {
-  if (anterior === 0) return 0;
-  return ((nuevo - anterior) / anterior) * 100;
-}
-
-function calcDiff(anterior, nuevo) {
-  const diff = nuevo - anterior;
-  if (diff === 0) return null;
-  return `${diff > 0 ? "+" : "-"}$ ${Math.abs(diff).toLocaleString("es-CO")}`;
-}
-
-function formatFecha(datetime) {
-  if (!datetime) return "—";
-  const fecha = new Date(datetime);
-  const meses = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
-  return `${fecha.getDate()} de ${meses[fecha.getMonth()]} de ${fecha.getFullYear()}`;
-}
-
-function VariacionCell({ anterior, nuevo }) {
-  const v = getVariacion(anterior, nuevo);
-  const d = calcDiff(anterior, nuevo);
-  if (v > 0) return (
-    <div style={{ display:"flex", flexDirection:"column", gap:3 }}>
-      <span style={{ background:"#fbe2df", color:"#c0392b", borderRadius:999, padding:"2px 8px", fontSize:11, fontWeight:600, display:"inline-block" }}>↑ +{v.toFixed(2)}%</span>
-      {d && <span style={{ fontSize:12, color:"#c0392b", fontWeight:500 }}>{d}</span>}
-    </div>
-  );
-  if (v < 0) return (
-    <div style={{ display:"flex", flexDirection:"column", gap:3 }}>
-      <span style={{ background:"#e3f7e9", color:"#1f9d55", borderRadius:999, padding:"2px 8px", fontSize:11, fontWeight:600, display:"inline-block" }}>↓ {v.toFixed(2)}%</span>
-      {d && <span style={{ fontSize:12, color:"#1f9d55", fontWeight:500 }}>{d}</span>}
-    </div>
-  );
-  return <span style={{ background:"#f0ece4", color:"#6b7280", borderRadius:999, padding:"2px 10px", fontSize:11, fontWeight:500, display:"inline-block" }}>= Sin cambio</span>;
-}
-
-const inputStyle = { width:"100%", padding:"9px 12px", marginBottom:12, borderRadius:8, border:"1.5px solid #e5e7eb", fontSize:13, outline:"none", background:"#fafafa", color:"#111827" };
-const labelStyle = { fontSize:12, fontWeight:600, color:"#374151", display:"block", marginBottom:4 };
-
-// ─── COMPONENTE ───────────────────────────────────────────────────────────────
-// Uso: <HistorialPrecios usuario={usuario} />
-// usuario viene de localStorage: { rol: "admin" | "gerente" | "contadora", ... }
-export default function HistorialPrecios({ usuario }) {
-  const rol    = usuario?.rol?.toLowerCase().trim() ?? "contadora";
-  const puede  = permisos[rol] ?? permisos.contadora;
-
-  const [historial,   setHistorial]   = useState([]);
-  const [productos,   setProductos]   = useState([]);
-  const [busqueda,    setBusqueda]    = useState("");
-  const [fecha,       setFecha]       = useState("");
-  const [cargando,    setCargando]    = useState(true);
-
-  const [modalVer,    setModalVer]    = useState(null);
-
-  // Modal cambiar precio
-  const [modalProducto, setModalProducto] = useState(null); // null | "editar" | "editar-select"
-  const [productoSel,   setProductoSel]   = useState(null);
-  const [nombreForm,    setNombreForm]    = useState("");
-  const [precioForm,    setPrecioForm]    = useState("");
-  const [motivo,        setMotivo]        = useState("");
-  const [guardando,     setGuardando]     = useState(false);
-
-  useEffect(() => { cargarTodo(); }, []);
-
-  const cargarTodo = async () => {
-    setCargando(true);
-    try {
-      const [hist, prods] = await Promise.all([
-        obtenerHistorialApi(),
-        obtenerProductosApi(),
-      ]);
-      setHistorial(Array.isArray(hist) ? hist : []);
-      setProductos(Array.isArray(prods) ? prods : []);
-    } catch (error) {
-      alert("No se pudo cargar la información. Verifica tu sesión.");
-    } finally {
-      setCargando(false);
-    }
+  const obtenerCategorias = async () => {
+    const { data, error } = await supabase.from("categorias").select("*");
+    if (error) { console.error("Error al cargar categorías:", error); return; }
+    setCategorias(data || []);
   };
 
-  const productosMap = useMemo(() =>
-    Object.fromEntries((productos || []).map((p) => [p.id_producto, p])),
-    [productos]
-  );
-
-  const filtrado = useMemo(() => {
-    const q = busqueda.toLowerCase();
-    return historial.filter((h) => {
-      const nombre = productosMap[h.id_producto]?.nombre_producto || "";
-      const matchQ = !q ||
-        String(h.id_historial).includes(q) ||
-        h.motivo?.toLowerCase().includes(q) ||
-        nombre.toLowerCase().includes(q);
-      const matchF = !fecha || h.fecha_cambio?.startsWith(fecha);
-      return matchQ && matchF;
-    });
-  }, [historial, busqueda, fecha, productosMap]);
-
-  const aumentos    = historial.filter((h) => getVariacion(h.precio_anterior, h.precio_nuevo) > 0).length;
-  const reducciones = historial.filter((h) => getVariacion(h.precio_anterior, h.precio_nuevo) < 0).length;
-  const sinCambio   = historial.filter((h) => getVariacion(h.precio_anterior, h.precio_nuevo) === 0).length;
-
-  const statCards = [
-    { label:"Total Registros", valor:historial.length, sublabel:"cambios registrados",   color:DORADO,        border:DORADO       },
-    { label:"Aumentos",        valor:aumentos,          sublabel:"precios incrementados", color:"#c0392b",     border:"#9ca3af"    },
-    { label:"Reducciones",     valor:reducciones,       sublabel:"precios reducidos",     color:DORADO_OSCURO, border:DORADO_CLARO },
-    { label:"Sin Cambio",      valor:sinCambio,         sublabel:"sin variación",         color:"#6b7280",     border:"#e5e7eb"    },
-  ];
-
-  const rolColor = { admin:"#13202e", gerente:"#1f4e79", contadora:"#3d5a3e" };
-
-  // ── Abrir modal: editar producto existente ─────────────────────────────────
-  const abrirEditar = (prod) => {
-    setProductoSel(prod);
-    setNombreForm(prod.nombre_producto);
-    setPrecioForm(prod.precio_actual);
-    setMotivo("");
-    setModalProducto("editar");
+  const obtenerProveedores = async () => {
+    const { data, error } = await supabase
+      .from("proveedores")
+      .select("id_proveedor, nombre_proveedor, nit")
+      .order("nombre_proveedor");
+    if (error) { console.error("Error al cargar proveedores:", error); return; }
+    setProveedores(data || []);
   };
 
-  const cerrarModalProducto = () => {
-    setModalProducto(null);
-    setProductoSel(null);
-    setNombreForm("");
-    setPrecioForm("");
-    setMotivo("");
+  const calcularEstado = (producto) => {
+    const actual = parseInt(producto.stock_actual) || 0;
+    const minimo = parseInt(producto.stock_minimo) || 10;
+    if (actual > minimo * 1.5) return "alto";
+    if (actual > minimo)       return "medio";
+    return "bajo";
   };
 
-  // ── Guardar nuevo precio — vía API (el backend registra el historial) ───────
-  const guardarProducto = async () => {
-    if (!productoSel) return;
-    const precio = Number(precioForm);
+  const getBadgeEstado = (producto) => {
+    const estado = calcularEstado(producto);
+    const estilos = {
+      alto:  { texto: "Stock Alto",  color: "#1f9d55", fondo: "#e3f7e9" },
+      medio: { texto: "Stock Medio", color: "#b8860b", fondo: "#fdf3da" },
+      bajo:  { texto: "Stock Bajo",  color: "#c0392b", fondo: "#fbe2df" },
+    };
+    const e = estilos[estado];
+    return (
+      <span style={{ backgroundColor: e.fondo, color: e.color, fontSize: "12px", fontWeight: 600, padding: "4px 12px", borderRadius: "12px", display: "inline-block" }}>
+        {e.texto}
+      </span>
+    );
+  };
 
-    if (!precioForm || isNaN(precio) || precio <= 0) { alert("Ingresa un precio válido."); return; }
-    if (precio === Number(productoSel.precio_actual)) { alert("El nuevo precio es igual al precio actual."); return; }
-    if (!motivo.trim()) { alert("El motivo es obligatorio."); return; }
+  const getBadgeStock = (producto) => {
+    const estado = calcularEstado(producto);
+    const colores = {
+      alto:  { color: "#1f9d55", fondo: "#e3f7e9" },
+      medio: { color: "#b8860b", fondo: "#fdf3da" },
+      bajo:  { color: "#c0392b", fondo: "#fbe2df" },
+    };
+    const c = colores[estado];
+    return (
+      <span style={{ backgroundColor: c.fondo, color: c.color, fontSize: "12px", fontWeight: 700, padding: "4px 12px", borderRadius: "12px", display: "inline-block" }}>
+        {producto.stock_actual}
+      </span>
+    );
+  };
 
-    setGuardando(true);
-    try {
-      const resultado = await editarProductoApi(productoSel.id_producto, {
-        precio_nuevo: precio,
-        motivo: motivo.trim(),
-      });
-      if (resultado?.error) {
-        alert(resultado.error);
-        setGuardando(false);
-        return;
-      }
-    } catch (error) {
-      alert("No se pudo guardar el precio. Verifica tu conexión o tu sesión.");
-      setGuardando(false);
+  const getBadgeRol = (rol) => {
+    if (!rol) return <span className="text-muted">—</span>;
+    return <span style={{ color: "#1a1a1a", fontSize: "13px", textTransform: "capitalize" }}>{rol}</span>;
+  };
+
+  const normalizar = (texto = "") =>
+    texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+  const filtrados = productos.filter((p) => {
+    const texto = normalizar(busqueda);
+    const matchTexto =
+      normalizar(p.nombre_producto || "").includes(texto) ||
+      normalizar(String(p.id_producto)).includes(texto) ||
+      normalizar(p.descripcion || "").includes(texto) ||
+      normalizar(p.codigo_barras || "").includes(texto);
+
+    const estado = calcularEstado(p);
+    const matchEstado     = filtroEstado     === "todos"  || estado === filtroEstado;
+    const matchCategoria  = filtroCategoria  === "todas"  || String(p.id_categoria) === String(filtroCategoria);
+    const matchRol        = filtroRol        === "todos"  || normalizar(p.usuarios?.rol || "") === normalizar(filtroRol);
+    const matchUnidad     = filtroUnidad     === "todas"  || normalizar(p.unidad_medida || "") === normalizar(filtroUnidad);
+    const matchProveedor  = filtroProveedor  === "todos"  || String(p.id_proveedor) === String(filtroProveedor);
+
+    return matchTexto && matchEstado && matchCategoria && matchRol && matchUnidad && matchProveedor;
+  });
+
+  const unidadesDisponibles = Array.from(new Set(productos.map((p) => p.unidad_medida).filter(Boolean)));
+
+  const nombreCategoria = (id) =>
+    categorias.find((c) => c.id_categoria == id)?.nombre_categoria || "Sin categoría";
+
+  const nombreProveedor = (id) =>
+    proveedores.find((p) => p.id_proveedor == id)?.nombre_proveedor || "—";
+
+  const crearProducto = async () => {
+    if (!formNuevo.nombre_producto.trim()) {
+      notificar.aviso("El nombre del producto es obligatorio.");
       return;
     }
+    setCreando(true);
+    const payload = {
+      nombre_producto: formNuevo.nombre_producto,
+      activo:          true,
+      descripcion:     formNuevo.descripcion     || null,
+      precio_actual:   formNuevo.precio_actual   || null,
+      stock_actual:    formNuevo.stock_actual     || null,
+      unidad_medida:   formNuevo.unidad_medida   || null,
+      codigo_barras:   formNuevo.codigo_barras   || null,
+      id_categoria:    formNuevo.id_categoria    ? parseInt(formNuevo.id_categoria)   : null,
+      id_proveedor:    formNuevo.id_proveedor    ? parseInt(formNuevo.id_proveedor)   : null,
+    };
 
-    setGuardando(false);
-    cerrarModalProducto();
-    cargarTodo();
+    const { data, error } = await supabase.from("productos").insert([payload]).select();
+    setCreando(false);
+
+    if (error) { console.error("Error al crear producto:", error); alerta({ icon: "error", title: "No se pudo crear el producto", text: error.message }); return; }
+
+    if (data && data.length > 0) {
+      setProductos((prev) => [data[0], ...prev]);
+      notificar.exito("Producto creado", `"${data[0].nombre_producto}" se agregó al inventario.`);
+    } else recargar();
+
+    setFormNuevo({ nombre_producto: "", descripcion: "", precio_actual: "", stock_actual: "", unidad_medida: "", codigo_barras: "", id_categoria: "", id_proveedor: "" });
+    setMostrarCrear(false);
   };
 
-  // ── Activar / Desactivar producto — vía API ─────────────────────────────────
-  const toggleProducto = async (idProducto, activo) => {
-    const accion = activo ? "desactivar" : "activar";
-    if (!window.confirm(`¿Deseas ${accion} este producto en el inventario?`)) return;
-    try {
-      await cambiarEstadoProductoApi(idProducto, !activo);
-      setProductos((prev) => prev.map((p) => p.id_producto === idProducto ? { ...p, activo: !activo } : p));
-    } catch (error) {
-      alert("No se pudo cambiar el estado del producto.");
-    }
+  const labelFiltro = { fontSize: "12px", fontWeight: 600, color: DORADO_OSCURO, marginBottom: "4px", display: "block" };
+
+  const selectStyle = {
+    width: "100%",
+    padding: "9px 12px",
+    marginBottom: 12,
+    borderRadius: 8,
+    border: "1.5px solid #e5e7eb",
+    fontSize: 13,
+    outline: "none",
+    background: "#fafafa",
+    color: "#111827",
   };
+
+  const inputStyle = { ...selectStyle };
+
+  const labelStyle = { fontSize: 12, fontWeight: 600, color: "#374151", display: "block", marginBottom: 4 };
 
   return (
-    <div className="p-4" style={{ margin:0, backgroundColor:FONDO, minHeight:"100vh", width:"100%" }}>
+    <div className="p-4" style={{ margin: 0, backgroundColor: FONDO, minHeight: "100vh", width: "100%" }}>
 
       {/* ENCABEZADO */}
       <div className="d-flex justify-content-between align-items-start flex-wrap mb-4 gap-2 p-4 rounded-4"
-        style={{ backgroundColor:"#fffdf8", border:`1px solid ${DORADO_CLARO}`, boxShadow:"0 2px 10px rgba(0,0,0,0.05)" }}>
+        style={{ backgroundColor: "#fffdf8", border: `1px solid ${DORADO_CLARO}`, boxShadow: "0 2px 10px rgba(0,0,0,0.05)" }}>
         <div>
-          <h4 className="fw-bold mb-2" style={{ color:"#1a1a1a" }}>
-            Historial de Precios{" "}
-            <span className="fw-normal text-muted" style={{ fontSize:"16px" }}>- Rastrea y analiza cambios de precios</span>
+          <h4 className="fw-bold mb-2" style={{ color: "#1a1a1a" }}>
+            Gestión de Inventario{" "}
+            <span className="fw-normal text-muted" style={{ fontSize: "16px" }}>- Administra productos de vehículos blindados</span>
           </h4>
-          <div className="d-flex align-items-center gap-2 mb-2">
-            <span style={{ background: rolColor[rol] || "#333", color:DORADO_CLARO, fontSize:11, fontWeight:700, padding:"2px 10px", borderRadius:999 }}>
-              {rol.toUpperCase()}
-            </span>
-            <span style={{ color:"#9ca3af", fontSize:12 }}>
-              {puede.editar ? "Puedes cambiar precios" : "Solo lectura"}
-              {puede.desactivar ? " · Desactivar productos" : ""}
-            </span>
-          </div>
-          <div className="d-flex align-items-center" style={{ gap:"10px" }}>
-            <span style={{ height:"2px", width:"70px", background:`linear-gradient(to right, transparent, ${DORADO})`, display:"inline-block" }} />
-            <span style={{ color:DORADO, fontSize:"14px" }}>★</span>
-            <span style={{ height:"2px", width:"70px", background:`linear-gradient(to left, transparent, ${DORADO})`, display:"inline-block" }} />
+          <div className="d-flex align-items-center" style={{ gap: "10px" }}>
+            <span style={{ height: "2px", width: "70px", background: `linear-gradient(to right, transparent, ${DORADO})`, display: "inline-block" }} />
+            <span style={{ color: DORADO, fontSize: "14px" }}>★</span>
+            <span style={{ height: "2px", width: "70px", background: `linear-gradient(to left, transparent, ${DORADO})`, display: "inline-block" }} />
           </div>
         </div>
-
-        <div className="d-flex gap-2">
-          {puede.editar && (
-            <button className="btn d-flex align-items-center gap-2 fw-semibold"
-              onClick={() => { setProductoSel(null); setModalProducto("editar-select"); setNombreForm(""); setPrecioForm(""); setMotivo(""); }}
-              style={{ background:BTN_GRAD, color:"#fff", borderRadius:"8px", padding:"8px 18px 8px 8px", border:"none", boxShadow:"0 3px 12px rgba(140,107,63,0.55)" }}>
-              <span className="d-flex align-items-center justify-content-center rounded-circle"
-                style={{ width:"24px", height:"24px", backgroundColor:"rgba(255,255,255,0.25)" }}>
-                <Pencil size={14} />
-              </span>
-              Cambiar Precio
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* STATS */}
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:16, marginBottom:24 }}>
-        {statCards.map((card, i) => (
-          <div key={i} className="rounded-4 shadow-sm"
-            style={{ backgroundColor:"#fffdf8", padding:"18px 20px", border:`1.5px solid ${card.border}` }}>
-            <small style={{ color:card.color, fontSize:"13px", fontWeight:600 }}>{card.label}</small>
-            <h3 style={{ fontSize:"26px", fontWeight:"bold", color:card.color, margin:"4px 0" }}>{card.valor}</h3>
-            <small style={{ color:"#6b7280", fontSize:"12px" }}>{card.sublabel}</small>
-          </div>
-        ))}
+       
       </div>
 
       {/* FILTROS */}
-      <div className="p-4 rounded-4 shadow-sm mb-4" style={{ backgroundColor:"#fffdf8", border:`1px solid ${DORADO_CLARO}` }}>
+      <div className="p-4 rounded-4 shadow-sm mb-4" style={{ backgroundColor: "#fffdf8", border: `1px solid ${DORADO_CLARO}` }}>
         <div className="d-flex align-items-center gap-2 mb-3">
           <Filter size={18} color={DORADO_OSCURO} />
-          <h6 className="fw-bold mb-0" style={{ color:"#1a1a1a", fontSize:"16px" }}>Búsqueda y Filtros</h6>
+          <h6 className="fw-bold mb-0" style={{ color: "#1a1a1a", fontSize: "16px" }}>Filtros y Búsqueda</h6>
         </div>
-        <div className="d-flex gap-3" style={{ flexWrap:"wrap" }}>
-          <div style={{ position:"relative", flex:"1 1 250px" }}>
-            <Search size={16} color="#999" style={{ position:"absolute", left:14, top:"50%", transform:"translateY(-50%)" }} />
-            <input type="text" className="form-control rounded-pill"
-              placeholder="Buscar por producto, ID o motivo..."
-              value={busqueda} onChange={(e) => setBusqueda(e.target.value)}
-              style={{ paddingLeft:"36px", paddingTop:"10px", paddingBottom:"10px" }} />
+
+        <div className="mb-3 position-relative">
+          <Search size={16} style={{ position: "absolute", left: "14px", top: "50%", transform: "translateY(-50%)", color: "#999" }} />
+          <input type="text" className="form-control rounded-pill" style={{ paddingLeft: "36px", paddingTop: "10px", paddingBottom: "10px" }}
+            placeholder="Buscar por producto, código o descripción..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        </div>
+
+        <div className="d-flex gap-3 flex-wrap align-items-end">
+          <div style={{ minWidth: "150px", flex: "1 1 150px" }}>
+            <label style={labelFiltro}>Categoría</label>
+            <select className="form-select rounded-pill" value={filtroCategoria} onChange={(e) => setFiltroCategoria(e.target.value)}>
+              <option value="todas">Todas</option>
+              {categorias.map((cat) => <option key={cat.id_categoria} value={cat.id_categoria}>{cat.nombre_categoria}</option>)}
+            </select>
           </div>
-          <input type="date" className="form-control rounded-pill"
-            style={{ maxWidth:200 }} value={fecha} onChange={(e) => setFecha(e.target.value)} />
+
+          <div style={{ minWidth: "150px", flex: "1 1 150px" }}>
+            <label style={labelFiltro}>Proveedor</label>
+            <select className="form-select rounded-pill" value={filtroProveedor} onChange={(e) => setFiltroProveedor(e.target.value)}>
+              <option value="todos">Todos</option>
+              {proveedores.map((pv) => <option key={pv.id_proveedor} value={pv.id_proveedor}>{pv.nombre_proveedor}</option>)}
+            </select>
+          </div>
+
+          <div style={{ minWidth: "150px", flex: "1 1 150px" }}>
+            <label style={labelFiltro}>Estado</label>
+            <select className="form-select rounded-pill" value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
+              <option value="todos">Todos</option>
+              <option value="alto">Stock Alto</option>
+              <option value="medio">Stock Medio</option>
+              <option value="bajo">Stock Bajo</option>
+            </select>
+          </div>
+
+          <div style={{ minWidth: "150px", flex: "1 1 150px" }}>
+            <label style={labelFiltro}>Unidad</label>
+            <select className="form-select rounded-pill" value={filtroUnidad} onChange={(e) => setFiltroUnidad(e.target.value)}>
+              <option value="todas">Todas</option>
+              {unidadesDisponibles.map((unidad) => <option key={unidad} value={unidad}>{unidad}</option>)}
+            </select>
+          </div>
+
+          <div style={{ minWidth: "150px", flex: "1 1 150px" }}>
+            <label style={labelFiltro}>Usuario</label>
+            <select className="form-select rounded-pill" value={filtroRol} onChange={(e) => setFiltroRol(e.target.value)}>
+              <option value="todos">Todos</option>
+              <option value="mecanico">Mecánico</option>
+              <option value="admin">Admin</option>
+              <option value="gerente">Gerente</option>
+              <option value="contadora">Contadora</option>
+            </select>
+          </div>
+
+          <button className="btn d-flex align-items-center gap-1 fw-semibold"
+            style={{ color: DORADO_OSCURO, border: `1px solid ${DORADO_OSCURO}`, borderRadius: "20px", padding: "8px 16px", whiteSpace: "nowrap" }}
+            onClick={() => { setBusqueda(""); setFiltroEstado("todos"); setFiltroCategoria("todas"); setFiltroRol("todos"); setFiltroUnidad("todas"); setFiltroProveedor("todos"); }}>
+            <X size={14} /> Limpiar Filtros
+          </button>
         </div>
       </div>
 
       {/* TABLA */}
-      <div className="rounded-4 shadow-sm overflow-hidden" style={{ backgroundColor:"#fffdf8", border:`1px solid ${DORADO_CLARO}` }}>
-        <div className="d-flex justify-content-between align-items-center px-4 pt-3 pb-2">
-          <h6 className="fw-bold mb-0" style={{ color:"#1a1a1a" }}>Registro Histórico de Precios</h6>
-          <small style={{ color:"#6b7280" }}>{filtrado.length} registro{filtrado.length !== 1 ? "s" : ""} encontrado{filtrado.length !== 1 ? "s" : ""}</small>
-        </div>
-
+      <div className="rounded-4 shadow-sm overflow-hidden" style={{ backgroundColor: "#fffdf8", border: `1px solid ${DORADO_CLARO}` }}>
         {cargando ? (
-          <div style={{ textAlign:"center", padding:"40px 0" }}>
-            <div style={{ display:"inline-block", width:28, height:28, border:`3px solid ${DORADO_CLARO}`, borderTop:`3px solid ${DORADO_OSCURO}`, borderRadius:"50%", animation:"spin 0.8s linear infinite" }} />
-            <p style={{ marginTop:12, color:"#9ca3af", fontSize:13 }}>Cargando historial...</p>
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+          <div className="text-center py-5 text-muted">Cargando productos...</div>
+        ) : filtrados.length === 0 ? (
+          <div className="text-center py-5 text-muted">
+            <Package size={40} className="mb-2 opacity-50" />
+            <p>No se encontraron productos</p>
           </div>
         ) : (
           <div className="table-responsive">
-            <table className="table align-middle mb-0" style={{ backgroundColor:"#fffdf8" }}>
+            <table className="table align-middle mb-0" style={{ minWidth: "1300px", backgroundColor: "#fffdf8" }}>
               <thead>
-                <tr style={{ backgroundColor:ENCABEZADO }}>
-                  {["ID", "Producto", "Precio Anterior", "Precio Nuevo", "Variación", "Fecha", "Motivo", "Acciones"].map((col, i) => (
-                    <th key={col} className={i === 0 ? "ps-3" : i === 7 ? "text-center" : ""}
-                      style={{ backgroundColor:ENCABEZADO, color:TEXTO_ENCABEZADO, fontSize:"13px", whiteSpace:"nowrap", border:"none", padding:"12px 8px" }}>
-                      {col}
+                <tr style={{ backgroundColor: ENCABEZADO }}>
+                  {["ID", "Cód. Barras", "Producto", "Descripción", "Categoría", "Proveedor", "Usuario", "Rol", "Unidad", "Stock", "Precio", "Estado", "Ver"].map((h) => (
+                    <th key={h} className={h === "ID" ? "ps-3" : h === "Ver" ? "text-center" : ""}
+                      style={{ backgroundColor: ENCABEZADO, color: TEXTO_ENCABEZADO, fontSize: "13px", border: "none", padding: "12px 8px", whiteSpace: "nowrap" }}>
+                      {h}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {filtrado.length === 0 ? (
-                  <tr><td colSpan={8} className="text-center py-5" style={{ fontSize:13, color:"#9ca3af" }}>No hay registros para los filtros aplicados.</td></tr>
-                ) : filtrado.map((h) => {
-                  const prod = productosMap[h.id_producto];
-                  return (
-                    <tr key={h.id_historial} style={{ borderBottom:"1px solid #ece4d3", backgroundColor:"#fffdf8" }}>
-                      <td className="ps-3 fw-bold" style={{ fontSize:13, color:DORADO_OSCURO }}>#{h.id_historial}</td>
-                      <td style={{ fontSize:13 }}>
-                        {prod ? (
-                          <div style={{ display:"flex", flexDirection:"column", gap:1 }}>
-                            <span style={{ fontWeight:600, color:"#1a1a1a" }}>{prod.nombre_producto}</span>
-                            <div style={{ display:"flex", alignItems:"center", gap:6 }}>
-                              <span style={{ fontSize:11, color:"#6b7280" }}>ID: {h.id_producto} · Actual: {fmt(prod.precio_actual)}</span>
-                              <span style={{ fontSize:10, fontWeight:700, padding:"1px 7px", borderRadius:999,
-                                background: prod.activo ? "#e3f7e9" : "#fbe2df",
-                                color:      prod.activo ? "#1f9d55" : "#c0392b" }}>
-                                {prod.activo ? "Activo" : "Inactivo"}
-                              </span>
-                            </div>
+                {filtrados.map((p) => (
+                  <tr key={p.id_producto} style={{ borderBottom: "1px solid #ece4d3", backgroundColor: "#fffdf8" }}>
+                    <td className="ps-3 fw-bold" style={{ fontSize: "13px", color: DORADO_OSCURO }}>#{p.id_producto}</td>
+                    <td className="text-muted small">{p.codigo_barras || "—"}</td>
+                    <td>
+                      <div className="d-flex align-items-center gap-2">
+                        {p.imagen ? (
+                          <img src={p.imagen} alt="" style={{ width: "35px", height: "35px", borderRadius: "8px", objectFit: "cover", flexShrink: 0 }} />
+                        ) : (
+                          <div style={{ width: "35px", height: "35px", borderRadius: "8px", background: "#f0ece4", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                            <Package size={16} color={DORADO_OSCURO} />
                           </div>
-                        ) : <span style={{ color:"#9ca3af", fontSize:12 }}>ID: {h.id_producto}</span>}
-                      </td>
-                      <td style={{ whiteSpace:"nowrap" }}>
-                        <span style={{ backgroundColor:"#fdf3da", color:"#b8860b", fontSize:12, fontWeight:700, padding:"4px 12px", borderRadius:12, display:"inline-block" }}>
-                          {fmt(h.precio_anterior)}
-                        </span>
-                      </td>
-                      <td style={{ whiteSpace:"nowrap" }}>
-                        <span style={{ backgroundColor:"#e3f7e9", color:"#1f9d55", fontSize:12, fontWeight:700, padding:"4px 12px", borderRadius:12, display:"inline-block" }}>
-                          {fmt(h.precio_nuevo)}
-                        </span>
-                      </td>
-                      <td><VariacionCell anterior={h.precio_anterior} nuevo={h.precio_nuevo} /></td>
-                      <td style={{ fontSize:13, color:"#374151", whiteSpace:"nowrap" }}>{formatFecha(h.fecha_cambio)}</td>
-                      <td style={{ fontSize:13, color:"#6b7280", maxWidth:200 }}>{h.motivo}</td>
-                      <td>
-                        <div className="d-flex justify-content-center gap-2">
-                          {/* VER — todos los roles, incluida la contadora */}
-                          <button title="Ver detalle" onClick={() => setModalVer(h)}
-                            style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}>
-                            <Eye size={17} color="#555" />
-                          </button>
-
-                          {/* EDITAR PRODUCTO — admin y gerente */}
-                          {puede.editar && prod && (
-                            <button title="Cambiar precio" onClick={() => abrirEditar(prod)}
-                              style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}>
-                              <Pencil size={17} color={DORADO_OSCURO} />
-                            </button>
-                          )}
-
-                          {/* DESACTIVAR / ACTIVAR — solo admin */}
-                          {puede.desactivar && prod && (
-                            <button title={prod.activo ? "Desactivar producto" : "Activar producto"}
-                              onClick={() => toggleProducto(prod.id_producto, prod.activo)}
-                              style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}>
-                              <ToggleLeft size={17} color={prod.activo ? "#1f9d55" : "#9ca3af"} />
-                            </button>
-                          )}
-
+                        )}
+                        <span className="fw-semibold" style={{ fontSize: "13px" }}>{p.nombre_producto}</span>
+                      </div>
+                    </td>
+                    <td className="text-muted small text-truncate" style={{ maxWidth: "130px" }}>{p.descripcion || "—"}</td>
+                    <td style={{ fontSize: "13px" }}>{nombreCategoria(p.id_categoria)}</td>
+                    <td style={{ fontSize: "13px" }}>
+                      {p.proveedores ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                          <span style={{ fontWeight: 600, color: "#1a1a1a" }}>{p.proveedores.nombre_proveedor}</span>
+                          <span style={{ fontSize: 11, color: "#6b7280" }}>{p.proveedores.nit}</span>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                      ) : (
+                        <span style={{ color: "#9ca3af", fontStyle: "italic", fontSize: 12 }}>Sin proveedor</span>
+                      )}
+                    </td>
+                    <td style={{ fontSize: "13px" }}>{p.usuarios?.username || "—"}</td>
+                    <td>{getBadgeRol(p.usuarios?.rol)}</td>
+                    <td className="text-muted small">{p.unidad_medida || "—"}</td>
+                    <td>{getBadgeStock(p)}</td>
+                    <td className="fw-bold" style={{ fontSize: "13px" }}>{p.precio_actual ? `$${p.precio_actual}` : "—"}</td>
+                    <td>{getBadgeEstado(p)}</td>
+                    <td>
+                      <div className="d-flex justify-content-center">
+                        <Eye size={19} style={{ cursor: "pointer", color: "#555" }} onClick={() => setVerProducto(p)} />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
 
-      {/* ── MODAL VER ─────────────────────────────────────────────────────────── */}
-      {modalVer && (
+      {/* MODAL VER DETALLE */}
+      {verProducto && (
         <div className="position-fixed top-0 start-0 w-100 h-100 d-flex justify-content-center align-items-center"
-          style={{ background:"rgba(0,0,0,0.5)", zIndex:1050 }} onClick={() => setModalVer(null)}>
-          <div className="bg-white p-4 rounded-4 shadow" style={{ width:380, maxHeight:"90vh", overflowY:"auto" }}
+          style={{ background: "rgba(0,0,0,0.5)", zIndex: 1050 }} onClick={() => setVerProducto(null)}>
+          <div className="bg-white p-4 rounded-4 shadow" style={{ width: "380px", maxHeight: "90vh", overflowY: "auto" }}
             onClick={(e) => e.stopPropagation()}>
             <div className="d-flex justify-content-between align-items-center mb-3">
-              <h5 className="fw-bold mb-0">Detalle del Registro</h5>
-              <X size={20} style={{ cursor:"pointer" }} onClick={() => setModalVer(null)} />
+              <h5 className="fw-bold mb-0">Detalle del Producto</h5>
+              <X size={20} style={{ cursor: "pointer" }} onClick={() => setVerProducto(null)} />
             </div>
-            <div style={{ width:40, height:3, backgroundColor:DORADO_OSCURO, borderRadius:4, marginBottom:18 }} />
+
+            {verProducto.imagen ? (
+              <img src={verProducto.imagen} alt="" style={{ width: "100%", borderRadius: "10px", marginBottom: "12px" }} />
+            ) : (
+              <div style={{ width: "100%", height: "120px", borderRadius: "10px", background: "#f0ece4", display: "flex", alignItems: "center", justifyContent: "center", marginBottom: "12px" }}>
+                <Package size={40} color={DORADO_OSCURO} />
+              </div>
+            )}
+
             {[
-              ["ID Historial",    `#${modalVer.id_historial}`],
-              ["Producto",        productosMap[modalVer.id_producto]?.nombre_producto ?? `ID ${modalVer.id_producto}`],
-              ["Precio anterior", fmt(modalVer.precio_anterior)],
-              ["Precio nuevo",    fmt(modalVer.precio_nuevo)],
-              ["Variación",       `${getVariacion(modalVer.precio_anterior, modalVer.precio_nuevo).toFixed(2)}%`],
-              ["Fecha",           formatFecha(modalVer.fecha_cambio)],
-              ["Motivo",          modalVer.motivo],
-            ].map(([lbl, val]) => (
-              <p key={lbl} className="mb-2" style={{ fontSize:13 }}>
-                <strong style={{ color:DORADO_OSCURO }}>{lbl}:</strong>{" "}{val}
+              ["ID",           `#${verProducto.id_producto}`],
+              ["Cód. Barras",  verProducto.codigo_barras || "—"],
+              ["Nombre",       verProducto.nombre_producto],
+              ["Descripción",  verProducto.descripcion || "—"],
+              ["Categoría",    nombreCategoria(verProducto.id_categoria)],
+              ["Proveedor",    verProducto.proveedores?.nombre_proveedor || "Sin proveedor"],
+              ["NIT",          verProducto.proveedores?.nit || "—"],
+              ["Usuario",      verProducto.usuarios?.username || "—"],
+              ["Rol",          verProducto.usuarios?.rol || "—"],
+              ["Unidad",       verProducto.unidad_medida || "—"],
+              ["Precio",       verProducto.precio_actual ? `$${verProducto.precio_actual}` : "—"],
+              ["Stock actual", verProducto.stock_actual],
+              ["Activo",       verProducto.activo ? "Sí" : "No"],
+            ].map(([label, val]) => (
+              <p key={label} className="mb-1" style={{ fontSize: 13 }}>
+                <strong>{label}:</strong> {val}
               </p>
             ))}
-            <button className="btn btn-secondary w-100 mt-2" onClick={() => setModalVer(null)}>Cerrar</button>
+
+            <p className="mb-1" style={{ fontSize: 13 }}>
+              <strong>Estado:</strong> {getBadgeEstado(verProducto)}
+            </p>
+
+            <button onClick={() => setVerProducto(null)} className="btn btn-secondary w-100 mt-3">Cerrar</button>
           </div>
         </div>
       )}
 
-      {/* ── MODAL SELECCIONAR PRODUCTO A EDITAR ─────────────────────────────────── */}
-      {modalProducto === "editar-select" && (
+      {/* MODAL CREAR PRODUCTO */}
+      {mostrarCrear && (
         <div className="position-fixed top-0 start-0 w-100 h-100 d-flex justify-content-center align-items-center"
-          style={{ background:"rgba(0,0,0,0.5)", zIndex:1050 }} onClick={cerrarModalProducto}>
-          <div className="bg-white p-4 rounded-4 shadow" style={{ width:420, maxHeight:"90vh", overflowY:"auto" }}
+          style={{ background: "rgba(0,0,0,0.5)", zIndex: 1050 }} onClick={() => setMostrarCrear(false)}>
+          <div className="bg-white p-4 rounded-4 shadow" style={{ width: "420px", maxHeight: "90vh", overflowY: "auto" }}
             onClick={(e) => e.stopPropagation()}>
             <div className="d-flex justify-content-between align-items-center mb-1">
-              <h5 className="fw-bold mb-0">¿A qué producto le cambiarás el precio?</h5>
-              <X size={20} style={{ cursor:"pointer" }} onClick={cerrarModalProducto} />
+              <h5 className="fw-bold mb-0">Agregar Producto</h5>
+              <X size={20} style={{ cursor: "pointer" }} onClick={() => setMostrarCrear(false)} />
             </div>
-            <div style={{ width:40, height:3, backgroundColor:DORADO_OSCURO, borderRadius:4, marginBottom:18 }} />
-            <label style={labelStyle}>Selecciona el producto *</label>
-            <select style={inputStyle} defaultValue=""
-              onChange={(e) => {
-                const p = productos.find(p => p.id_producto === parseInt(e.target.value));
-                if (p) abrirEditar(p);
-              }}>
-              <option value="">— Elige un producto —</option>
-              {productos.map((p) => (
-                <option key={p.id_producto} value={p.id_producto}>
-                  {p.nombre_producto} — actual: {fmt(p.precio_actual)}
+            <div style={{ width: 40, height: 3, backgroundColor: DORADO_OSCURO, borderRadius: 4, marginBottom: 18 }} />
+
+            {/* Nombre */}
+            <label style={labelStyle}>Nombre *</label>
+            <input type="text" style={inputStyle} value={formNuevo.nombre_producto}
+              onChange={(e) => setFormNuevo({ ...formNuevo, nombre_producto: e.target.value })} />
+
+            {/* Código de barras */}
+            <label style={labelStyle}>Código de barras</label>
+            <input type="text" style={inputStyle} value={formNuevo.codigo_barras}
+              onChange={(e) => setFormNuevo({ ...formNuevo, codigo_barras: e.target.value })} />
+
+            {/* Descripción */}
+            <label style={labelStyle}>Descripción</label>
+            <textarea rows={2} style={{ ...inputStyle, resize: "vertical" }} value={formNuevo.descripcion}
+              onChange={(e) => setFormNuevo({ ...formNuevo, descripcion: e.target.value })} />
+
+            {/* Categoría */}
+            <label style={labelStyle}>Categoría</label>
+            <select style={selectStyle} value={formNuevo.id_categoria}
+              onChange={(e) => setFormNuevo({ ...formNuevo, id_categoria: e.target.value })}>
+              <option value="">Sin categoría</option>
+              {categorias.map((cat) => (
+                <option key={cat.id_categoria} value={cat.id_categoria}>{cat.nombre_categoria}</option>
+              ))}
+            </select>
+
+            {/* Proveedor */}
+            <label style={labelStyle}>Proveedor</label>
+            <select style={selectStyle} value={formNuevo.id_proveedor}
+              onChange={(e) => setFormNuevo({ ...formNuevo, id_proveedor: e.target.value })}>
+              <option value="">Sin proveedor</option>
+              {proveedores.map((pv) => (
+                <option key={pv.id_proveedor} value={pv.id_proveedor}>
+                  {pv.nombre_proveedor} — {pv.nit}
                 </option>
               ))}
             </select>
-            <button className="btn btn-secondary w-100 mt-2" onClick={cerrarModalProducto}>Cancelar</button>
-          </div>
-        </div>
-      )}
 
-      {/* ── MODAL CAMBIAR PRECIO ──────────────────────────────────────────────── */}
-      {modalProducto === "editar" && productoSel && (
-        <div className="position-fixed top-0 start-0 w-100 h-100 d-flex justify-content-center align-items-center"
-          style={{ background:"rgba(0,0,0,0.5)", zIndex:1050 }}
-          onClick={cerrarModalProducto}>
-          <div className="bg-white p-4 rounded-4 shadow" style={{ width:440, maxHeight:"90vh", overflowY:"auto" }}
-            onClick={(e) => e.stopPropagation()}>
-            <div className="d-flex justify-content-between align-items-center mb-1">
-              <h5 className="fw-bold mb-0">Cambiar Precio</h5>
-              <X size={20} style={{ cursor:"pointer" }} onClick={cerrarModalProducto} />
-            </div>
-            <div style={{ width:40, height:3, backgroundColor:DORADO_OSCURO, borderRadius:4, marginBottom:18 }} />
+            {/* Precio */}
+            <label style={labelStyle}>Precio</label>
+            <input type="number" style={inputStyle} value={formNuevo.precio_actual}
+              onChange={(e) => setFormNuevo({ ...formNuevo, precio_actual: e.target.value })} />
 
-            <label style={labelStyle}>Producto</label>
-            <input type="text" style={{ ...inputStyle, background:"#f0ece4", color:"#6b7280" }}
-              value={nombreForm} readOnly />
+            {/* Stock */}
+            <label style={labelStyle}>Stock inicial</label>
+            <input type="number" style={inputStyle} value={formNuevo.stock_actual}
+              onChange={(e) => setFormNuevo({ ...formNuevo, stock_actual: e.target.value })} />
 
-            <label style={labelStyle}>Precio actual</label>
-            <input type="text" style={{ ...inputStyle, background:"#f0ece4", color:"#6b7280" }}
-              value={fmt(productoSel.precio_actual)} readOnly />
-
-            <label style={labelStyle}>Nuevo precio *</label>
-            <input type="number" min="0" style={inputStyle} placeholder="Ej: 5500"
-              value={precioForm} onChange={(e) => setPrecioForm(e.target.value)} />
-
-            <label style={labelStyle}>Motivo del cambio *</label>
-            <textarea rows={3} style={{ ...inputStyle, resize:"vertical" }}
-              placeholder="Ej: Ajuste por inflación"
-              value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+            {/* Unidad */}
+            <label style={labelStyle}>Unidad de medida</label>
+            <input type="text" style={inputStyle} value={formNuevo.unidad_medida}
+              onChange={(e) => setFormNuevo({ ...formNuevo, unidad_medida: e.target.value })} />
 
             <div className="d-flex gap-2 mt-2">
-              <button className="btn btn-secondary flex-fill" disabled={guardando}
-                onClick={cerrarModalProducto}>Cancelar</button>
-              <button className="btn flex-fill fw-semibold" disabled={guardando}
-                onClick={guardarProducto}
-                style={{ background:BTN_GRAD, color:"#fff", border:"none" }}>
-                {guardando ? "Guardando..." : "Guardar Precio"}
+              <button onClick={() => setMostrarCrear(false)} className="btn btn-secondary flex-fill" disabled={creando}>
+                Cancelar
+              </button>
+              <button onClick={crearProducto} disabled={creando} className="btn flex-fill fw-semibold"
+                style={{ background: `linear-gradient(135deg, #c9941f, ${DORADO_OSCURO})`, color: "#fff", border: "none" }}>
+                {creando ? "Guardando..." : "Crear"}
               </button>
             </div>
           </div>
@@ -478,3 +491,5 @@ export default function HistorialPrecios({ usuario }) {
     </div>
   );
 }
+
+export default Inventario;

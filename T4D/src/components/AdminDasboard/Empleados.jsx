@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { confirmar } from "../../utils/alertas";
 import {
   Search,
   Plus,
@@ -239,7 +240,13 @@ export default function Empleados({ esAdmin = false, soloLectura = false }) {
 
   // ── ELIMINAR ─────────────────────────────
   const borrarEmpleado = async (e) => {
-    if (!window.confirm(`¿Eliminar a ${e.nombre_completo}?`)) return;
+    const ok = await confirmar({
+      title: `¿Eliminar a ${e.nombre_completo}?`,
+      text: "Esta acción no se puede deshacer.",
+      confirmText: "Sí, eliminar",
+      peligro: true,
+    });
+    if (!ok) return;
     setError(null);
     try {
       await eliminarEmpleado(e.id_empleado);
